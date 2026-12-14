@@ -1,11 +1,11 @@
-layout = "A game sprite seen from directly above, painted over the attached layout: the coloured shape is the machine, a dark cell is a seat that uses up the piece set on it, a dimmed cell is a seat that holds its piece, a pale cell is where a new piece appears, each in whatever form suits the machine, and flat chroma green stays plain green."
-ball = "The flat magenta ball is a piece in the hand: the jaws close around it, and it stays flat magenta."
+layout = "A game sprite seen from directly above, painted over the attached layout: the coloured shape is the machine, a dark cell is a seat that uses up the piece set on it, a dimmed cell is a seat that holds its piece, a pale cell is where a new piece appears, each in whatever form suits the machine, and everything outside the coloured shape stays transparent."
+ball = "The flat magenta ball is a piece in the hand: the jaws close around it, keep it exactly the size and position it has in the layout, fully visible, and it stays flat magenta."
 family = "The second attached image is this machine's sibling from the same family: match its materials, part shapes and part scale exactly."
 design = "The second attached image is this machine's approved design: repaint that same object fitted to the layout's shape, keeping its materials, part shapes, colours and their arrangement, and adding no part or material it does not show."
 style = "Fired Workshop: glazed ceramic, darkened brass and rubber, rich tactile materials, generous ornamental hardware, soft even light, no lettering."
 
 [machine.arm]
-caption = "A slender jointed brass arm reaching from a heavy riveted pivot hub to a pair of gripping jaws, with open green all around it."
+caption = "A slender jointed brass arm reaching from a heavy riveted pivot hub to a pair of gripping jaws, with open space all around it."
 
 [machine.arm.instrument]
 voice = "brass"
@@ -28,7 +28,7 @@ layer = "on"
 energy_scaled = true
 
 [machine.arm-2]
-caption = "A long jointed brass arm with one elbow, reaching from a heavy riveted pivot hub to a pair of gripping jaws, with open green all around it."
+caption = "A long jointed brass arm with one elbow, reaching from a heavy riveted pivot hub to a pair of gripping jaws, with open space all around it."
 
 [machine.arm-2.instrument]
 voice = "brass"
@@ -51,7 +51,7 @@ layer = "on"
 energy_scaled = true
 
 [machine.arm-3]
-caption = "A long straight telescoping brass arm reaching from a heavy riveted pivot hub to a pair of gripping jaws, with open green all around it."
+caption = "A long straight telescoping brass arm reaching from a heavy riveted pivot hub to a pair of gripping jaws, with open space all around it."
 
 [machine.arm-3.instrument]
 voice = "brass"

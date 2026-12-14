@@ -17,7 +17,6 @@ const BLEED: usize = 16;
 const SPILL: f32 = 0.005;
 const MARGIN: f32 = 0.25;
 const WORKERS: usize = 4;
-const KEY: [u8; 3] = [0, 255, 0];
 const BALL: [u8; 3] = [255, 0, 255];
 const TOLERANCE: f32 = 0.03;
 const VISIBLE: f32 = 0.5;
@@ -228,23 +227,21 @@ fn layout(item: Machine) -> RgbaImage {
                 (f32::from(a[c]) * (1.0 - t) + f32::from(b[c]) * t).round() as u8
             })
         };
-        let mut rgb = mix(KEY, body, solid * (1.0 - hole));
+        let mut rgb = body;
         for (centre, tint, amount) in &marks {
             let d = (at - *centre) / HEX;
             let inside = frame.cover((INSET - hex_norm(d.x, d.y)) * HEX);
             rgb = mix(rgb, *tint, amount * inside);
         }
-        if let Some(hand) = ball {
-            rgb = mix(rgb, BALL, frame.cover(ATOM_RADIUS - at.distance(hand)));
+        let machine = solid * (1.0 - hole);
+        let held = ball.map_or(0.0, |hand| frame.cover(ATOM_RADIUS - at.distance(hand)));
+        let alpha = held + machine * (1.0 - held);
+        if alpha == 0.0 {
+            return image::Rgba([0; 4]);
         }
-        let [r, g, b] = rgb;
-        image::Rgba([r, g, b, 255])
+        let [r, g, b] = mix(rgb, BALL, held / alpha);
+        image::Rgba([r, g, b, (alpha * 255.0).round() as u8])
     })
-}
-
-fn matte(rgb: [f32; 3]) -> f32 {
-    let [r, g, b] = rgb;
-    1.0 - ((g - r.max(b) - OPAQUE) / (CLEAR - OPAQUE)).clamp(0.0, 1.0)
 }
 
 fn ball(rgb: [f32; 3]) -> f32 {
@@ -252,9 +249,17 @@ fn ball(rgb: [f32; 3]) -> f32 {
     ((r.min(b) - g - OPAQUE) / (CLEAR - OPAQUE)).clamp(0.0, 1.0)
 }
 
+fn rgb(pixel: &image::Rgba<u8>) -> [f32; 3] {
+    [0, 1, 2].map(|c| f32::from(pixel[c]) / 255.0)
+}
+
+fn opacity(pixel: &image::Rgba<u8>) -> f32 {
+    f32::from(pixel[3]) / 255.0
+}
+
 fn unmix(rgb: [f32; 3], ball: f32) -> [f32; 3] {
-    let key = BALL.map(|c| f32::from(c) / 255.0);
-    std::array::from_fn(|c| ((rgb[c] - ball * key[c]) / (1.0 - ball)).clamp(0.0, 1.0))
+    let magenta = BALL.map(|c| f32::from(c) / 255.0);
+    std::array::from_fn(|c| ((rgb[c] - ball * magenta[c]) / (1.0 - ball)).clamp(0.0, 1.0))
 }
 
 fn locate(item: Machine, image: &RgbaImage) -> Result<Option<f32>, String> {
@@ -264,7 +269,7 @@ fn locate(item: Machine, image: &RgbaImage) -> Result<Option<f32>, String> {
     let frame = Frame::new(item, image.width());
     let (mut area, mut sum) = (0.0, Vec2::ZERO);
     for (x, y, pixel) in image.enumerate_pixels() {
-        let weight = ball([0, 1, 2].map(|c| f32::from(pixel[c]) / 255.0));
+        let weight = opacity(pixel) * ball(rgb(pixel));
         area += weight;
         sum += frame.world(x, y) * weight;
     }
@@ -283,13 +288,8 @@ fn locate(item: Machine, image: &RgbaImage) -> Result<Option<f32>, String> {
     Ok(Some(offset))
 }
 
-fn despill(rgb: [f32; 3], keyed: f32) -> [f32; 3] {
-    let [r, g, b] = rgb;
-    [r, if keyed < 1.0 { g.min(r.max(b)) } else { g }, b]
-}
-
 // fire() averages colour regardless of alpha when it builds mips, so a clear texel must carry
-// its neighbours' colour rather than the key's.
+// its neighbours' colour rather than whatever the generator left there.
 fn bleed(image: &mut RgbaImage) {
     let (w, h) = image.dimensions();
     let mut known: Vec<bool> = image.pixels().map(|p| p[3] > 0).collect();
@@ -331,6 +331,30 @@ fn bleed(image: &mut RgbaImage) {
     }
 }
 
+// imageops::resize blends colour without weighting it by alpha, so whatever colour a
+// generator leaves under its clear texels would bleed into the edges.
+fn resize(raw: &RgbaImage, side: u32) -> RgbaImage {
+    let mut premultiplied = raw.clone();
+    for pixel in premultiplied.pixels_mut() {
+        let a = opacity(pixel);
+        for c in 0..3 {
+            pixel[c] = (f32::from(pixel[c]) * a).round() as u8;
+        }
+    }
+    let mut image = imageops::resize(&premultiplied, side, side, imageops::FilterType::Lanczos3);
+    for pixel in image.pixels_mut() {
+        let a = opacity(pixel);
+        for c in 0..3 {
+            pixel[c] = if a > 0.0 {
+                (f32::from(pixel[c]) / a).min(255.0).round() as u8
+            } else {
+                0
+            };
+        }
+    }
+    image
+}
+
 struct Sprite {
     image: RgbaImage,
     fill: f32,
@@ -347,7 +371,7 @@ fn finish(item: Machine, raw: &RgbaImage) -> Result<Sprite, String> {
     let mut image = if w == side {
         raw.clone()
     } else {
-        imageops::resize(raw, side, side, imageops::FilterType::Lanczos3)
+        resize(raw, side)
     };
     let offset = locate(item, &image)?;
     let frame = Frame::new(item, side);
@@ -355,7 +379,7 @@ fn finish(item: Machine, raw: &RgbaImage) -> Result<Sprite, String> {
     let (mut covered, mut filled, mut outside, mut spilled) = (0.0, 0.0, 0.0, 0.0);
     let (mut lip, mut lined) = (0.0, 0.0);
     for (x, y, pixel) in image.enumerate_pixels_mut() {
-        let rgb = [0, 1, 2].map(|c| f32::from(pixel[c]) / 255.0);
+        let rgb = rgb(pixel);
         let depth = shape.depth(frame.world(x, y));
         let hole = match item {
             Machine::Portal => look::OPENING.depth(frame.world(x, y) - px(ORIGIN)),
@@ -364,14 +388,13 @@ fn finish(item: Machine, raw: &RgbaImage) -> Result<Sprite, String> {
         let core = hole - look::OPENING.fringe;
         let open = core > 0.0;
         let inside = frame.cover(depth) * (1.0 - frame.cover(core + 0.5 * frame.side / frame.px));
-        let keyed = matte(rgb);
         let held = match (offset, hand(item)) {
             (Some(_), Some(hand)) => ball(rgb).max(frame.cover(
                 ATOM_RADIUS + FRINGE * frame.side / frame.px - frame.world(x, y).distance(hand),
             )),
             _ => 0.0,
         };
-        let painted = keyed * (1.0 - held) * f32::from(pixel[3]) / 255.0;
+        let painted = (1.0 - held) * opacity(pixel);
         let alpha = painted * inside;
         covered += inside;
         filled += alpha;
@@ -384,7 +407,7 @@ fn finish(item: Machine, raw: &RgbaImage) -> Result<Sprite, String> {
             spilled += painted;
         }
         let [r, g, b] = if alpha > 0.0 {
-            despill(unmix(rgb, held), keyed).map(|c| (c * 255.0).round() as u8)
+            unmix(rgb, held).map(|c| (c * 255.0).round() as u8)
         } else {
             [0, 0, 0]
         };
@@ -392,7 +415,7 @@ fn finish(item: Machine, raw: &RgbaImage) -> Result<Sprite, String> {
     }
     if spilled > SPILL * outside {
         return Err(format!(
-            "{:.1}% of the surround is painted, not key",
+            "{:.1}% of the surround is painted, not clear",
             100.0 * spilled / outside
         ));
     }
@@ -485,8 +508,11 @@ fn paint(
         let result = generated
             .and_then(|()| {
                 image::open(&out)
-                    .map(|raw| raw.to_rgba8())
                     .map_err(|error| format!("{}: {error}", out.display()))
+                    .and_then(|raw| match raw.color().has_alpha() {
+                        true => Ok(raw.to_rgba8()),
+                        false => Err(format!("{}: no alpha channel", out.display())),
+                    })
             })
             .and_then(|raw| finish(item, &raw).map(|sprite| (raw.dimensions(), sprite)));
         match result {
@@ -747,11 +773,81 @@ mod tests {
     }
 
     #[test]
-    fn no_glaze_and_not_the_key_reads_as_the_ball() {
+    fn no_glaze_reads_as_the_ball() {
         for glaze in look::Glaze::ALL {
             assert_eq!(ball(glaze.rgb()), 0.0, "{glaze:?}");
         }
-        assert_eq!(ball(KEY.map(|c| f32::from(c) / 255.0)), 0.0);
+    }
+
+    #[test]
+    fn a_translucent_ball_rim_is_cleared_with_the_ball() {
+        for item in arms() {
+            let mut raw = layout(item);
+            let frame = Frame::new(item, raw.width());
+            let hand = hand(item).unwrap();
+            for (x, y, pixel) in raw.enumerate_pixels_mut() {
+                let d = frame.world(x, y).distance(hand);
+                if (ATOM_RADIUS..1.2 * ATOM_RADIUS).contains(&d) {
+                    *pixel = image::Rgba([255, 0, 255, 128]);
+                }
+            }
+            let sprite = finish(item, &raw).unwrap();
+            let frame = Frame::new(item, sprite.image.width());
+            let kept = sprite
+                .image
+                .enumerate_pixels()
+                .filter(|(x, y, p)| {
+                    p[3] > 0
+                        && (ATOM_RADIUS..1.2 * ATOM_RADIUS)
+                            .contains(&frame.world(*x, *y).distance(hand))
+                        && ball(rgb(p)) > 0.5
+                })
+                .count();
+            assert_eq!(
+                kept,
+                0,
+                "{} keeps {kept} px of magenta rim",
+                look::name(item)
+            );
+        }
+    }
+
+    #[test]
+    fn colour_under_clear_texels_does_not_bleed_into_a_resized_edge() {
+        let item = bonder();
+        let painted = image::Rgba([200, 120, 60, 255]);
+        let raw = layout(item);
+        let black = RgbaImage::from_fn(raw.width(), raw.height(), |x, y| {
+            match raw.get_pixel(x, y)[3] {
+                0 => image::Rgba([0; 4]),
+                a => image::Rgba([painted[0], painted[1], painted[2], a]),
+            }
+        });
+        let sprite = finish(item, &black).unwrap();
+        assert_ne!(sprite.image.width(), raw.width());
+        let darkest = sprite
+            .image
+            .pixels()
+            .filter(|p| p[3] > 16)
+            .map(|p| p[0])
+            .min()
+            .unwrap();
+        assert!(darkest > 190, "an edge texel darkened to red {darkest}");
+    }
+
+    #[test]
+    fn a_return_without_alpha_is_rejected() {
+        let dir = scratch("opaque");
+        let plug = dir.join("plug.sh");
+        std::fs::write(
+            &plug,
+            "cat >/dev/null\nmagick \"$3\" -alpha off \"png24:$1\"\necho 0\n",
+        )
+        .unwrap();
+        let (_, painted) = paint(bonder(), &format!("sh {}", plug.display()), "", None, &dir);
+        let error = painted.err().unwrap();
+        assert!(error.contains("no alpha channel"), "{error}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -791,7 +887,7 @@ mod tests {
         for item in arms() {
             let mut raw = layout(item);
             for pixel in raw.pixels_mut() {
-                if ball([0, 1, 2].map(|c| f32::from(pixel[c]) / 255.0)) > 0.0 {
+                if ball(rgb(pixel)) > 0.0 {
                     *pixel = image::Rgba([107, 79, 58, 255]);
                 }
             }
@@ -835,7 +931,7 @@ mod tests {
         let frame = Frame::new(item, raw.width());
         for (x, y, pixel) in raw.enumerate_pixels_mut() {
             if look::OPENING.depth(frame.world(x, y) - px(ORIGIN)) > -2.0 * look::OPENING.rim {
-                *pixel = image::Rgba([0, 255, 0, 255]);
+                *pixel = image::Rgba([0, 0, 0, 0]);
             }
         }
         let error = finish(item, &raw).err().unwrap();
@@ -857,9 +953,9 @@ mod tests {
     }
 
     #[test]
-    fn a_muted_green_surround_is_rejected_not_left_as_a_haze() {
-        let muted = RgbaImage::from_pixel(1024, 1024, image::Rgba([122, 184, 102, 255]));
-        let error = finish(Machine::Portal, &muted).err().unwrap();
+    fn a_faint_surround_is_rejected_not_left_as_a_haze() {
+        let faint = RgbaImage::from_pixel(1024, 1024, image::Rgba([128, 90, 60, 8]));
+        let error = finish(Machine::Portal, &faint).err().unwrap();
         assert!(error.contains("surround is painted"), "{error}");
     }
 
