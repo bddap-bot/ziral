@@ -10,8 +10,7 @@ A landing on `main` completes when the `pages` workflow succeeds for that commit
 Report a failed workflow before retrying. [test-map.json](test-map.json) selects
 covering checks.
 
-Keep Bevy out of `src/sim.rs`; it is the lockstep simulation. Bevy belongs in
-`src/main.rs`.
+Keep Bevy out of `src/sim.rs`; it is the lockstep simulation.
 
 `nix-shell --run 'cargo run --release -- --paint [--generator CMD] [MACHINE...]'`
 regenerates machine sprites. A generator is any command run as `CMD OUT.png SIDE
@@ -22,8 +21,7 @@ itself. The command takes each sprite's alpha from the returned image, masks it 
 rejects an off-aspect return, one without alpha, a painted surround, or an arm whose layout ball moved off its hand tile, clears the ball, and writes
 `art/machines/<name>/albedo.png`. Keep each caption in
 [art/machines/manifest.toml](art/machines/manifest.toml) a declarative picture of a few
-dozen words; machine sprites carry no writing. Show the new sprites and in-game
-renders before new machine art lands on `main`.
+dozen words; machine sprites carry no writing.
 
 ## Boundaries
 

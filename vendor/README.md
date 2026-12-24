@@ -9,7 +9,7 @@ The crate sources and licenses come from their crates.io packages. Glow line end
 | `wgpu-hal` | `97ace1c17727311c22a46e4e3faf56ea6de81af99dcc839bdfb54857b94d448d` | `e99f5305ded96ff7006f0714d043a7f735bd45c2` |
 | `glow` | `29038e1c483364cc6bb3cf78feee1816002e127c331a1eec55a4d202b9e1adb5` | `0983efbc97fa4815f18990ef2a59540ede94f6f6` |
 
-The changes are limited to:
+The changes include:
 
 - `bevy_gizmos_render/src/lib.rs`: update the previous GPU buffers, growing capacity when needed, instead of allocating four new buffers for each updated gizmo asset.
 - `bevy_render/src/renderer/mod.rs` and `src/renderer/render_context.rs`: encode screenshots and readbacks before the graph's submission, using the existing submission helper and removing the second submission after the graph.

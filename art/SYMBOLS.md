@@ -21,12 +21,12 @@ The thirteen semantic marks are:
 - q, counterclockwise pivot: a counterclockwise circular arrow around a fixed point. The point is the plainest distinction between turning the arm and turning about the hand.
 - e, clockwise pivot: a clockwise circular arrow around a fixed point. It mirrors the counterclockwise pivot.
 - x, wait: two vertical bars. The familiar pause mark is the plainest reading of one unchanged tick.
-- Shift W, move upper-left: a straight upper-left arrow.
-- Shift E, move upper-right: a straight upper-right arrow.
-- Shift F, move right: a straight right arrow.
-- Shift C, move lower-right: a straight lower-right arrow.
-- Shift X, move lower-left: a straight lower-left arrow.
-- Shift A, move left: a straight left arrow.
+- Shift W, move right: a straight right arrow.
+- Shift E, move lower-right: a straight lower-right arrow.
+- Shift C, move lower-left: a straight lower-left arrow.
+- Shift X, move left: a straight left arrow.
+- Shift Z, move upper-left: a straight upper-left arrow.
+- Shift Q, move upper-right: a straight upper-right arrow.
 
 The six straight arrows show directions with the arm pointing right (turn zero). Movement is relative to the arm: turning it turns those directions while the token stays the same. The generated letter keeps shortcuts readable while the mark makes repeated letters semantically distinct. The gates in [src/look.rs](../src/look.rs) sample the actual 26 px render: every tile must retain the common palette, the two prescribed corner radii, visible letter and mark regions, and pairwise distinction.
 
