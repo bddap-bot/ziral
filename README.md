@@ -4,6 +4,10 @@ A Bevy game. Design in progress: see DESIGN.md.
 
 Toy 1 runs at https://bddap-bot.github.io/ziral/ and natively with `nix-shell --run 'cargo run'`.
 
+For the model edit/test loop, run `nix-shell --run 'cargo test -p ziral-sim'`; this builds only the rendering-independent simulation and compound forms. Use `nix-shell --run 'cargo run'` to play after an edit. The development profile uses light optimization and line-number debug information, optimized external dependencies, and LLD on x86-64 Linux. Code, shaders, textures and tuning constants are compiled in, so changes require a rebuild and restart.
+
+Both workspace crates deny Clippy's `all` group, undocumented unsafe blocks and lint allowances without a reason; the simulation crate forbids unsafe code.
+
 Sessions record automatically in the shipped page. Open a record with the existing import action to replay it. The build SHA must match; keep the checkout for that SHA when analyzing an older record.
 
 For native replay, run `cargo run -- --replay /path/to/record.json` from that checkout. Space pauses playback. G advances to the next recorded tick and S returns to the preceding tick; the camera remains free to pan and zoom.

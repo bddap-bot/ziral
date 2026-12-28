@@ -33,11 +33,13 @@ fn watch(seconds: u64) -> (mpsc::Sender<()>, JoinHandle<()>) {
     let name = thread::current().name().unwrap_or("render").to_owned();
     #[cfg(target_os = "linux")]
     assert_eq!(
+        // SAFETY: this prctl option takes only scalar arguments, with no pointers.
         unsafe { libc::prctl(libc::PR_SET_PTRACER, libc::PR_SET_PTRACER_ANY, 0, 0, 0) },
         0,
         "allow the timeout debugger to capture render threads"
     );
     #[cfg(target_os = "linux")]
+    // SAFETY: gettid takes no arguments and accesses no caller-provided memory.
     let tid = unsafe { libc::syscall(libc::SYS_gettid) };
     let (stop, done) = mpsc::channel();
     let watchdog = thread::spawn(move || {
@@ -59,7 +61,8 @@ fn watch(seconds: u64) -> (mpsc::Sender<()>, JoinHandle<()>) {
                 .stderr(Stdio::inherit())
                 .status();
             let _ = writeln!(stderr, "timeout debugger: {status:?}");
-            // Exit handlers would tear down the GPU driver under the still-running render threads.
+            // SAFETY: _exit requires no memory invariants. Exit handlers would tear down
+            // the GPU driver under the still-running render threads.
             unsafe { libc::_exit(1) }
         }
     });
@@ -189,6 +192,9 @@ fn error_exits_report_the_requesting_renderer_and_cause() {
 #[test]
 fn a_debugger_killed_during_an_uninterruptible_wait_leaves_the_process_running() {
     if std::env::var_os("ZIRAL_UNINTERRUPTIBLE_WAIT_CASE").is_some() {
+        // SAFETY: these syscalls use no caller-provided pointers. Without CLONE_VM,
+        // clone copies the address space and stack; the child only sleeps and exits
+        // without unwinding or returning into the parent's runtime.
         unsafe {
             assert_eq!(
                 libc::prctl(libc::PR_SET_PTRACER, libc::PR_SET_PTRACER_ANY, 0, 0, 0),

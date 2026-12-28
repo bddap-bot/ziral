@@ -3,6 +3,7 @@ use crate::sim::{
     MAX_COMPOUND_ATOMS, Machine, Sim, Spin, Tier,
 };
 use std::fmt;
+use std::ops::{Add, Sub};
 use std::str::FromStr;
 use std::sync::OnceLock;
 

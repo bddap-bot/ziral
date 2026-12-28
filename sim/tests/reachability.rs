@@ -1,9 +1,5 @@
-#![allow(dead_code)]
-
-#[path = "../src/form.rs"]
-mod form;
-#[path = "../src/sim.rs"]
-mod sim;
+use std::ops::{Add, Sub};
+use ziral_sim::{form, sim};
 
 use form::{ATOM_ROUTES, AtomRoute, Form, RECIPES, atom_route};
 use sim::{

@@ -6,6 +6,7 @@ use image::{ExtendedColorType, ImageEncoder, RgbaImage, imageops};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::ops::Add;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 

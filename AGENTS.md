@@ -10,7 +10,7 @@ A landing on `main` completes when the `pages` workflow succeeds for that commit
 Report a failed workflow before retrying. [test-map.json](test-map.json) selects
 covering checks.
 
-Keep Bevy out of `src/sim.rs`; it is the lockstep simulation.
+Keep Bevy out of `sim/src/sim.rs`; it is the lockstep simulation.
 
 `nix-shell --run 'cargo run --release -- --paint [--generator CMD] [MACHINE...]'`
 regenerates machine sprites. A generator is any command run as `CMD OUT.png SIDE

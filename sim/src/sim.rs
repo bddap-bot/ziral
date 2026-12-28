@@ -1,5 +1,6 @@
 use crate::form::{AtomRoute, CRAFT_RECIPE_COUNT, Form, atom_route, recipes};
 use serde::{Deserialize, Serialize};
+use std::ops::{Add, Sub};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Hex {
@@ -23,16 +24,8 @@ impl Hex {
         Hex { q, r }
     }
 
-    pub fn add(self, o: Hex) -> Hex {
-        Hex::new(self.q + o.q, self.r + o.r)
-    }
-
     pub fn checked_add(self, o: Hex) -> Option<Hex> {
         Some(Hex::new(self.q.checked_add(o.q)?, self.r.checked_add(o.r)?))
-    }
-
-    pub fn sub(self, o: Hex) -> Hex {
-        Hex::new(self.q - o.q, self.r - o.r)
     }
 
     pub fn scale(self, n: i32) -> Hex {
@@ -69,6 +62,22 @@ impl Hex {
 
     pub fn turned(self, dir: usize) -> Hex {
         (0..dir % 6).fold(self, |h, _| h.rotate(ORIGIN, Spin::Cw))
+    }
+}
+
+impl std::ops::Add for Hex {
+    type Output = Self;
+
+    fn add(self, o: Self) -> Self {
+        Hex::new(self.q + o.q, self.r + o.r)
+    }
+}
+
+impl std::ops::Sub for Hex {
+    type Output = Self;
+
+    fn sub(self, o: Self) -> Self {
+        Hex::new(self.q - o.q, self.r - o.r)
     }
 }
 

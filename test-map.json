@@ -202,6 +202,7 @@
       "paths": [
         "**/*.rs",
         "Cargo.toml",
+        "sim/Cargo.toml",
         "Cargo.lock",
         ".cargo/config.toml"
       ],
@@ -212,7 +213,7 @@
         "nix-shell --run './web/build.sh && cargo build --release'",
         "nix-shell --run 'node web/bench.mjs'"
       ],
-      "why": "one crate, one suite; compile before limiting test allocation arenas, so capture memory is bounded without restricting compiler allocation; the frame-budget benchmark runs the busy scene on every target"
+      "why": "the game and simulation share the full workspace suite; compile before limiting test allocation arenas, so capture memory is bounded without restricting compiler allocation; the frame-budget benchmark runs the busy scene on every target"
     }
   ]
 }

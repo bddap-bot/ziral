@@ -1,7 +1,7 @@
+use std::ops::{Add, Sub};
 #[cfg(not(target_arch = "wasm32"))]
 mod analysis;
 mod bench;
-mod form;
 mod gallery;
 mod look;
 #[cfg(not(target_arch = "wasm32"))]
@@ -10,8 +10,9 @@ mod particles;
 mod persist;
 mod rig;
 mod session;
-mod sim;
 mod sound;
+
+use ziral_sim::{form, sim};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;

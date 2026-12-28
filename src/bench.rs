@@ -1,5 +1,6 @@
 use super::*;
 use sim::{Atom, AtomKind, Bond, BondKind, Portal, Spin, Tier};
+use std::ops::Add;
 
 pub const TOKEN: &str = "bench";
 
