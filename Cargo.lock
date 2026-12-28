@@ -5971,6 +5971,19 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "ziral-editor",
+ "ziral-sim",
+]
+
+[[package]]
+name = "ziral-editor"
+version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "bevy_input",
+ "bevy_math",
+ "serde",
+ "serde_json",
  "ziral-sim",
 ]
 

@@ -689,7 +689,7 @@ fn swing(frames: &[(String, Vec<RgbaImage>)]) {
         assert!(count > 10, "arm has no readable rendered link");
         angles.push((sum / count as f32).to_angle());
     }
-    let target = -spin_angle(Spin::Ccw);
+    let target = -ziral_editor::geometry::spin_angle(Spin::Ccw);
     let settle = &angles[45..];
     assert!(
         (settle.last().unwrap() - target).abs() < 0.08,

@@ -1,24 +1,10 @@
-use crate::sim::Machine;
-use crate::sim::{Arm, ArmLength, AtomKind, BondKind, DIRS, GlyphKind, Hex, ORIGIN, Slot, Tier};
+use crate::sim::{ArmLength, AtomKind, BondKind, GlyphKind, Hex, Instr, Machine, Spin, Tier};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, Image, ImageSampler, ImageType};
-use bevy::math::Vec2;
 use bevy::prelude::Color;
-use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
-use std::sync::OnceLock;
+use ziral_editor::keys::KEYS;
 
-pub const HEX: f32 = 20.0;
-pub const OPENING: Opening = Opening {
-    centre: Vec2::new(0.05 * HEX, 0.0),
-    radius: 0.62 * HEX,
-    bite: Vec2::new(-0.95 * HEX, 0.0),
-    bite_radius: 0.6 * HEX,
-    rim: 0.05 * HEX,
-    fringe: 0.25 * HEX,
-};
-pub const ATOM_RADIUS: f32 = 0.4 * HEX;
-const MARGIN: f32 = 1.0;
 const FACE: f32 = 458.0 / 512.0;
 const STROKE: f32 = 34.0 / 512.0;
 
@@ -65,169 +51,6 @@ pub fn grout(tile: &mut Image, template: &Image) {
             }
         }
     }
-}
-
-pub fn px(h: Hex) -> Vec2 {
-    let q = h.q as f32;
-    let r = h.r as f32;
-    Vec2::new(HEX * 3f32.sqrt() * (q + r / 2.0), HEX * 1.5 * r)
-}
-
-pub fn hex_at(p: Vec2) -> Hex {
-    let r = p.y / (HEX * 1.5);
-    let q = p.x / (HEX * 3f32.sqrt()) - r / 2.0;
-    let y = -q - r;
-    let (mut rq, ry, mut rr) = (q.round(), y.round(), r.round());
-    let (dq, dy, dr) = ((rq - q).abs(), (ry - y).abs(), (rr - r).abs());
-    if dq > dy && dq > dr {
-        rq = -ry - rr;
-    } else if dr > dy {
-        rr = -rq - ry;
-    }
-    Hex::new(rq as i32, rr as i32)
-}
-
-pub fn turn(dir: usize) -> f32 {
-    px(DIRS[dir % 6]).to_angle()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
-    Seat(Slot),
-    Body,
-    Pivot,
-    Hand,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Cell {
-    pub at: Hex,
-    pub role: Role,
-}
-
-pub fn footprint(item: Machine) -> Vec<Cell> {
-    match item {
-        Machine::Portal => vec![Cell {
-            at: ORIGIN,
-            role: Role::Body,
-        }],
-        Machine::Arm(length) => Arm::new(length, ORIGIN, 0, Vec::new())
-            .cells()
-            .into_iter()
-            .enumerate()
-            .map(|(i, at)| Cell {
-                at,
-                role: if i == 0 {
-                    Role::Pivot
-                } else if i == length.cells() as usize {
-                    Role::Hand
-                } else {
-                    Role::Body
-                },
-            })
-            .collect(),
-        Machine::Glyph(kind @ GlyphKind::Output(_)) => kind
-            .cells()
-            .into_iter()
-            .map(|at| Cell {
-                at,
-                role: Role::Body,
-            })
-            .collect(),
-        Machine::Glyph(kind @ GlyphKind::Converter(AtomKind::Cobalt)) => {
-            let input = kind.rule().slots[0];
-            let output = kind.product().expect("a converter has an output");
-            kind.cells()
-                .into_iter()
-                .map(|at| Cell {
-                    at,
-                    role: if at == input.at {
-                        Role::Seat(input)
-                    } else if at == output {
-                        Role::Seat(Slot {
-                            at,
-                            kind: Some(AtomKind::Cobalt),
-                            consumed: false,
-                            bonds: Some(0),
-                        })
-                    } else {
-                        Role::Body
-                    },
-                })
-                .collect()
-        }
-        Machine::Glyph(kind) => kind
-            .rule()
-            .slots
-            .iter()
-            .map(|slot| Cell {
-                at: slot.at,
-                role: Role::Seat(*slot),
-            })
-            .chain(kind.body().iter().map(|at| Cell {
-                at: *at,
-                role: Role::Body,
-            }))
-            .collect(),
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Quad {
-    pub centre: Vec2,
-    pub side: f32,
-}
-
-pub fn quad(item: Machine) -> Quad {
-    let at: Vec<Vec2> = footprint(item).iter().map(|c| px(c.at)).collect();
-    let centre = at.iter().sum::<Vec2>() / at.len() as f32;
-    let radius = at.iter().map(|p| p.distance(centre)).fold(0.0, f32::max);
-    Quad {
-        centre,
-        side: 2.0 * (radius + MARGIN * HEX),
-    }
-}
-
-impl Quad {
-    pub fn size(self) -> Vec2 {
-        Vec2::splat(self.side)
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct Opening {
-    pub centre: Vec2,
-    pub radius: f32,
-    pub bite: Vec2,
-    pub bite_radius: f32,
-    pub rim: f32,
-    pub fringe: f32,
-}
-
-impl Opening {
-    pub fn depth(self, at: Vec2) -> f32 {
-        (self.radius - at.distance(self.centre)).min(at.distance(self.bite) - self.bite_radius)
-    }
-
-    pub fn body(self, at: Vec2) -> f32 {
-        (self.depth(at) + self.rim).max(self.bite_radius - at.distance(self.bite))
-    }
-}
-
-pub fn aperture() -> (Vec2, f32) {
-    static APERTURE: OnceLock<(Vec2, f32)> = OnceLock::new();
-    *APERTURE.get_or_init(|| {
-        let rim = |centre: Vec2, radius: f32| {
-            (0..4096).map(move |k| centre + Vec2::from_angle(k as f32 / 4096.0 * TAU) * radius)
-        };
-        let (lo, hi) = rim(OPENING.centre, OPENING.radius)
-            .chain(rim(OPENING.bite, OPENING.bite_radius))
-            .filter(|at| OPENING.depth(*at) > -1e-3)
-            .fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(lo, hi), at| {
-                (lo.min(at), hi.max(at))
-            });
-        ((lo + hi) / 2.0, (hi - lo).max_element())
-    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -313,7 +136,6 @@ macro_rules! skin {
         }
     };
 }
-pub(crate) use skin;
 
 macro_rules! finish {
     ($name:expr, $finish:expr) => {{
@@ -498,6 +320,28 @@ pub fn machine(item: Machine) -> Look<MachineMark> {
     }
 }
 
+/// The key cap drawn for an instruction.
+pub const fn symbol(instr: Instr) -> Skin {
+    let mut skin = match instr {
+        Instr::Grab => skin!("symbols/f"),
+        Instr::Drop => skin!("symbols/r"),
+        Instr::Rot(Spin::Ccw) => skin!("symbols/a"),
+        Instr::Rot(Spin::Cw) => skin!("symbols/d"),
+        Instr::Pivot(Spin::Ccw) => skin!("symbols/q"),
+        Instr::Pivot(Spin::Cw) => skin!("symbols/e"),
+        Instr::Wait => skin!("symbols/x"),
+        Instr::Move(0) => skin!("symbols/shift-w"),
+        Instr::Move(1) => skin!("symbols/shift-e"),
+        Instr::Move(2) => skin!("symbols/shift-c"),
+        Instr::Move(3) => skin!("symbols/shift-x"),
+        Instr::Move(4) => skin!("symbols/shift-z"),
+        Instr::Move(5) => skin!("symbols/shift-q"),
+        Instr::Move(_) => panic!("a move has one of six directions"),
+    };
+    skin.finish = Finish::Sprite;
+    skin
+}
+
 pub fn name(item: Machine) -> &'static str {
     machine(item)
         .skin
@@ -522,16 +366,16 @@ pub fn skins() -> impl Iterator<Item = Skin> {
         .chain(Machine::ALL.into_iter().map(|item| machine(item).skin))
         .chain(TILES)
         .chain(ETHEREAL)
-        .chain(crate::KEYS.iter().map(|k| k.symbol))
+        .chain(KEYS.into_iter().map(|key| symbol(key.instr)))
         .chain([MANUAL])
 }
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::{KEYS, SYMBOL_PX};
     use bevy::color::Luminance;
     use bevy::input::keyboard::KeyCode;
     use quick_xml::events::Event;
+    use ziral_editor::card::SYMBOL_PX;
 
     const TILES_APART: f32 = 0.023;
     const BODY_OF_FACE: f32 = 0.95;
@@ -788,47 +632,47 @@ pub(crate) mod tests {
     #[test]
     fn every_symbol_uses_the_shared_square_letter_and_mark_geometry() {
         for key in KEYS {
-            let (_, _, data) = pixels(key.symbol);
+            let (_, _, data) = pixels(symbol(key.instr));
             let alpha = |x: usize, y: usize| data[(y * 512 + x) * 4 + 3];
             assert!(
                 alpha(40, 40) < 25,
                 "{:?} loses its large top-left radius",
-                key.symbol
+                symbol(key.instr)
             );
             assert!(
                 alpha(472, 40) > 230,
                 "{:?} loses its small top-right radius",
-                key.symbol
+                symbol(key.instr)
             );
             assert!(
                 alpha(40, 472) > 230,
                 "{:?} loses its small bottom-left radius",
-                key.symbol
+                symbol(key.instr)
             );
             assert!(
                 alpha(472, 472) < 25,
                 "{:?} loses its large bottom-right radius",
-                key.symbol
+                symbol(key.instr)
             );
             assert!(
                 near(&data[(300 * 512 + 280) * 4..], Glaze::Brass),
                 "{:?} loses its dark-brass field",
-                key.symbol
+                symbol(key.instr)
             );
             assert!(
                 near(&data[(256 * 512 + 24) * 4..], Glaze::Plum),
                 "{:?} loses its plum edge",
-                key.symbol
+                symbol(key.instr)
             );
             assert!(
                 region_count(&data, 20..=280, 220..=470, Glaze::Ivory) > 1_500,
                 "{:?} has no ivory letter at bottom-left",
-                key.symbol
+                symbol(key.instr)
             );
             assert!(
                 region_count(&data, 285..=475, 45..=250, Glaze::Ivory) > 1_000,
                 "{:?} has no ivory mark at top-right",
-                key.symbol
+                symbol(key.instr)
             );
         }
     }
@@ -839,17 +683,17 @@ pub(crate) mod tests {
         let corners = [0, side - 1, side * (side - 1), side * side - 1];
         for key in KEYS {
             assert_eq!(
-                key.symbol.finish,
+                symbol(key.instr).finish,
                 Finish::Sprite,
                 "{:?} is fired without alpha blending",
-                key.symbol
+                symbol(key.instr)
             );
-            let pixels = sampled(key.symbol, side);
+            let pixels = sampled(symbol(key.instr), side);
             for corner in corners {
                 assert!(
                     pixels[corner][3] < 0.05,
                     "{:?} corner {corner} has alpha {:.3} at {side} px",
-                    key.symbol,
+                    symbol(key.instr),
                     pixels[corner][3]
                 );
             }
@@ -864,7 +708,7 @@ pub(crate) mod tests {
             .flat_map(|y| (14..=23).map(move |x| y * side + x))
             .collect::<Vec<_>>();
         for key in KEYS {
-            let (_, _, source) = pixels(key.symbol);
+            let (_, _, source) = pixels(symbol(key.instr));
             let present = [
                 Glaze::Terracotta,
                 Glaze::BlueGreen,
@@ -878,9 +722,9 @@ pub(crate) mod tests {
                 present,
                 [Glaze::Ivory],
                 "{:?} does not use one ivory mark: {present:?}",
-                key.symbol
+                symbol(key.instr)
             );
-            let pixels = rendered(key.symbol, side);
+            let pixels = rendered(symbol(key.instr), side);
             let mark = closest(&pixels, &mark_cells, Glaze::Ivory).0;
             let ground = closest(&pixels, &ground_cells, Glaze::Brass).0;
             let mark = Color::srgb(mark[0], mark[1], mark[2]).luminance();
@@ -889,7 +733,7 @@ pub(crate) mod tests {
             assert!(
                 ratio >= SYMBOL_CONTRAST,
                 "{:?} mark is {ratio:.2}:1 against its ground at {side} px, below {SYMBOL_CONTRAST}:1",
-                key.symbol
+                symbol(key.instr)
             );
         }
     }
@@ -951,22 +795,29 @@ pub(crate) mod tests {
     #[test]
     fn every_instruction_has_its_own_symbol() {
         for (i, a) in KEYS.iter().enumerate() {
-            let (w, h, _) = pixels(a.symbol);
-            assert_eq!((w, h), (512, 512), "{:?} is not 512 square", a.symbol);
+            let (w, h, _) = pixels(symbol(a.instr));
+            assert_eq!(
+                (w, h),
+                (512, 512),
+                "{:?} is not 512 square",
+                symbol(a.instr)
+            );
             assert!(
-                skins().any(|s| s == a.symbol),
+                skins().any(|s| s == symbol(a.instr)),
                 "{:?} is never fired",
-                a.symbol
+                symbol(a.instr)
             );
             let side = SYMBOL_PX as usize;
-            let mine = thumbnail(a.symbol, side);
+            let mine = thumbnail(symbol(a.instr), side);
             for b in &KEYS[i + 1..] {
                 assert_ne!(
-                    a.symbol, b.symbol,
+                    symbol(a.instr),
+                    symbol(b.instr),
                     "{:?} and {:?} share a symbol",
-                    a.instr, b.instr
+                    a.instr,
+                    b.instr
                 );
-                let theirs = thumbnail(b.symbol, side);
+                let theirs = thumbnail(symbol(b.instr), side);
                 let region = |x: RangeInclusive<usize>, y: RangeInclusive<usize>| {
                     let cells: Vec<usize> = y
                         .flat_map(|y| x.clone().map(move |x| y * side + x))
@@ -983,8 +834,8 @@ pub(crate) mod tests {
                 assert!(
                     letter >= TILES_APART || mark >= TILES_APART,
                     "{:?} and {:?} look alike at tape size: letter {letter:.3}, mark {mark:.3}",
-                    a.symbol,
-                    b.symbol
+                    symbol(a.instr),
+                    symbol(b.instr)
                 );
             }
         }
@@ -994,7 +845,7 @@ pub(crate) mod tests {
     fn every_symbol_letter_matches_its_binding_and_shift_state() {
         let source = include_str!("../art/symbols/source.svg");
         for key in KEYS {
-            let name = key.symbol.name.strip_prefix("symbols/").unwrap();
+            let name = symbol(key.instr).name.strip_prefix("symbols/").unwrap();
             let mut reader = quick_xml::Reader::from_str(source);
             reader.config_mut().trim_text(true);
             let mut depth = 0;

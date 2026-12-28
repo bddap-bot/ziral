@@ -3,6 +3,8 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
+pub use ziral_editor::cue::{Action, ActionCue};
+use ziral_editor::geometry::Viewport;
 
 const RATE: u32 = 48_000;
 
@@ -96,8 +98,18 @@ pub struct View {
     pub scale: f32,
 }
 
+impl From<&Viewport> for View {
+    fn from(viewport: &Viewport) -> Self {
+        Self {
+            center: viewport.cam,
+            half: viewport.half(),
+            scale: viewport.scale,
+        }
+    }
+}
+
 pub fn gain(cell: crate::sim::Hex, view: View) -> Option<f32> {
-    let inside = (crate::look::px(cell) - view.center)
+    let inside = (ziral_editor::geometry::px(cell) - view.center)
         .abs()
         .cmple(view.half)
         .all();
@@ -163,25 +175,6 @@ pub fn score(tick: &TickEvents) -> Vec<Hit> {
         .collect()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action {
-    Pickup,
-    Drop,
-    Rotate,
-    Delete,
-    Edit,
-}
-
-impl Action {
-    const ALL: [Self; 5] = [
-        Self::Pickup,
-        Self::Drop,
-        Self::Rotate,
-        Self::Delete,
-        Self::Edit,
-    ];
-}
-
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ActionSounds {
     pickup: Option<Instrument>,
@@ -220,74 +213,13 @@ fn action_instrument(machine: Option<Machine>, action: Action) -> Instrument {
         })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ActionCue {
-    action: Action,
-    machine: Option<Machine>,
-    count: usize,
-    kinds: usize,
-}
-
-impl ActionCue {
-    pub fn picked(
-        action: Action,
-        sim: &crate::sim::Sim,
-        ids: impl IntoIterator<Item = crate::sim::Id>,
-    ) -> Self {
-        use crate::sim::{Id, Item};
-        Self::new(
-            action,
-            ids.into_iter().map(|id| match id {
-                Id::Portal(_) => Item::Machine(Machine::Portal),
-                Id::Arm(i) => Item::Machine(sim.arms[i].machine()),
-                Id::Glyph(i) => Item::Machine(Machine::Glyph(sim.glyphs[i].unwrap().kind)),
-                Id::Atom(i) => Item::Atom(sim.atoms[i].unwrap().kind),
-            }),
-        )
-    }
-
-    pub fn of(action: Action, sim: &crate::sim::Sim) -> Self {
-        Self::picked(action, sim, sim.ids())
-    }
-
-    pub fn new(action: Action, items: impl IntoIterator<Item = crate::sim::Item>) -> Self {
-        let mut counts = [0usize; Machine::ALL.len()];
-        let mut count = 0;
-        for item in items {
-            match item {
-                crate::sim::Item::Machine(machine) => {
-                    counts[Machine::ALL
-                        .iter()
-                        .position(|kind| *kind == machine)
-                        .unwrap()] += 1;
-                    count += 1;
-                }
-                crate::sim::Item::Atom(_) => count += 1,
-                crate::sim::Item::Token(_) => {}
-            }
-        }
-        let machine = counts
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, n)| **n)
-            .filter(|(_, n)| **n > 0)
-            .map(|(i, _)| Machine::ALL[i]);
-        Self {
-            action,
-            machine,
-            count: count.max(1),
-            kinds: counts.iter().filter(|n| **n > 0).count(),
-        }
-    }
-
-    fn settings(self, serial: u32, gain: f32) -> (f32, f32) {
-        let variation = (serial as f32 * 0.618_034).fract();
-        let weight = (self.count as f32).log2().min(6.0);
-        (
-            (0.09 + variation * 0.025) * gain,
-            0.97 + variation * 0.06 - weight * 0.035 + self.kinds as f32 * 0.004,
-        )
-    }
+fn settings(cue: ActionCue, serial: u32, gain: f32) -> (f32, f32) {
+    let variation = (serial as f32 * 0.618_034).fract();
+    let weight = (cue.count as f32).log2().min(6.0);
+    (
+        (0.09 + variation * 0.025) * gain,
+        0.97 + variation * 0.06 - weight * 0.035 + cue.kinds as f32 * 0.004,
+    )
 }
 
 fn action_samples(instrument: Instrument) -> Vec<i16> {
@@ -310,7 +242,7 @@ pub fn play_actions(commands: &mut Commands, bank: &mut Bank, cues: &[ActionCue]
             .machine
             .and_then(|machine| Machine::ALL.iter().position(|kind| *kind == machine))
             .unwrap_or(Machine::ALL.len());
-        let (gain, speed) = cue.settings(bank.serial, gain);
+        let (gain, speed) = settings(*cue, bank.serial, gain);
         out::emit(
             commands,
             &bank.actions[kind][cue.action as usize],
@@ -549,10 +481,10 @@ actions = { pickup = { voice = "wood", note = 60 } }
         assert_eq!(group, ActionCue::new(Action::Drop, [b, a, a]));
         assert_eq!(group.machine, Some(Machine::ALL[0]));
         assert_eq!((group.count, group.kinds), (3, 2));
-        assert!(group.settings(1, 1.0).1 < solo.settings(1, 1.0).1);
+        assert!(settings(group, 1, 1.0).1 < settings(solo, 1, 1.0).1);
         let mut speeds = std::collections::BTreeSet::new();
         for i in 1..=240 {
-            let (gain, speed) = group.settings(i, 0.5);
+            let (gain, speed) = settings(group, i, 0.5);
             assert!(gain < 0.06);
             speeds.insert(speed.to_bits());
         }
@@ -711,7 +643,7 @@ actions = { pickup = { voice = "wood", note = 60 } }
     fn view_keeps_on_screen_hits_and_rejects_off_screen_hits() {
         let view = View {
             center: Vec2::ZERO,
-            half: Vec2::splat(crate::look::HEX * 2.0),
+            half: Vec2::splat(ziral_editor::geometry::HEX * 2.0),
             scale: 0.5,
         };
         assert!(gain(crate::sim::ORIGIN, view).is_some());

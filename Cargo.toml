@@ -5,8 +5,8 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [workspace]
-members = ["sim"]
-default-members = [".", "sim"]
+members = ["editor", "sim"]
+default-members = [".", "editor", "sim"]
 exclude = ["records", "web/transport", "vendor/*"]
 resolver = "3"
 
@@ -23,6 +23,7 @@ allow_attributes_without_reason = "deny"
 workspace = true
 
 [dependencies]
+ziral-editor = { path = "editor" }
 ziral-sim = { path = "sim" }
 bevy = { version = "0.19.1", default-features = false, features = [
     "std",
@@ -67,6 +68,7 @@ arboard = { version = "3", default-features = false, features = ["wayland-data-c
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [dev-dependencies]
+ziral-editor = { path = "editor", features = ["testing"] }
 libc = "0.2"
 quick-xml = "0.41"
 

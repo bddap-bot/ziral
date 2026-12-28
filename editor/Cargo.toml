@@ -1,0 +1,20 @@
+[package]
+name = "ziral-editor"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[features]
+testing = []
+
+[dependencies]
+ziral-sim = { path = "../sim" }
+bevy_ecs = { version = "0.19.1", default-features = false, features = ["std"] }
+bevy_input = { version = "0.19.1", default-features = false, features = ["std", "keyboard", "mouse", "serialize"] }
+bevy_math = { version = "0.19.1", default-features = false, features = ["std", "serialize"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

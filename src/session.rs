@@ -1,108 +1,5 @@
 use super::*;
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Pointer {
-    pub screen: Option<Vec2>,
-    pub viewport: Viewport,
-    pub world: Option<Vec2>,
-    pub cell: Option<Hex>,
-    pub panel: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Input {
-    #[serde(rename = "f")]
-    Frame(f32),
-    Pointer(Pointer),
-    Press {
-        point: Vec2,
-        target: Option<Id>,
-    },
-    Drag,
-    Release(Option<Hex>),
-    Inventory(Item),
-    Tape {
-        arm: usize,
-        cursor: usize,
-    },
-    Key(KeyCode, bool),
-    Hover(Option<Item>),
-    Palette(Option<Item>),
-    Cap(Item, i32),
-    Pin(Item, Vec2, MouseButton),
-    Card(u64, Vec2, MouseButton),
-    MoveCard(Vec2),
-    EndCard(bool),
-    ScaleCard(u64, f32),
-    Wheel(Vec2, bool),
-    Import(Box<Sim>),
-    Paste(Box<Sim>),
-    Button(MouseButton, bool),
-    KeyUp(KeyCode),
-    Refill,
-    Focus(Option<usize>),
-    Restore(Box<persist::State>),
-}
-
-impl Input {
-    pub fn apply(&self, world: &mut Game) {
-        match self {
-            Self::Frame(dt) => {
-                world.clipboard = None;
-                world.advance(*dt);
-            }
-            Self::Pointer(p) => {
-                world.pointer = p.world;
-                world.over_ui = p.panel;
-            }
-            Self::Press { point, target } => world.press_target(Vec2::ZERO, *point, *target),
-            Self::Drag => world.begin_drag(),
-            Self::Release(cell) => world.release(*cell),
-            Self::Inventory(item) => world.lift_inventory(*item),
-            Self::Tape { arm, cursor } => {
-                world.focus_tape(*arm);
-                if let Some(Focus::Tape { cursor: at, .. }) = &mut world.focus {
-                    *at = *cursor;
-                }
-            }
-            Self::Key(key, shift) => world.key(*key, *shift),
-            Self::Hover(item) => world.set_hover(*item),
-            Self::Palette(item) => world.palette_hover = *item,
-            Self::Cap(item, n) => world.set_cap(*item, *n),
-            Self::Pin(item, at, button) => world.pin_at(*item, *at, *button),
-            Self::Card(id, at, button) => world.card_press(*id, *at, *button),
-            Self::MoveCard(at) => world.move_card(*at),
-            Self::EndCard(panel) => {
-                if let Some(CardDrag::New { id, .. }) = world.card_drag.take()
-                    && *panel
-                {
-                    world.unpin(id);
-                }
-            }
-            Self::ScaleCard(id, scale) => {
-                if let Some(card) = world.pinned.iter_mut().find(|card| card.id == *id) {
-                    card.scale = *scale;
-                }
-            }
-            Self::Import(sim) => world.restore(persist::State { sim: *sim.clone() }),
-            Self::Paste(sim) => world.lift(*sim.clone()),
-            Self::Focus(portal) => {
-                world.enter(*portal);
-            }
-            Self::Restore(state) => world.replace_with(Game::from_state(*state.clone())),
-            Self::Refill => world.refill(),
-            Self::Wheel(..) | Self::Button(..) | Self::KeyUp(_) => {}
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Record {
-    pub build: String,
-    pub seed: u64,
-    pub inputs: Vec<(f64, Input)>,
-}
+pub use ziral_editor::record::{Input, Pointer, Record};
 
 #[derive(Resource)]
 pub struct Session {
@@ -115,7 +12,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(initial: &persist::State) -> Self {
+    pub fn new(initial: &Sim) -> Self {
         begin_record(persist::BUILD_TAG, 0);
         let mut record = Record {
             build: persist::BUILD_TAG.to_owned(),
@@ -232,10 +129,10 @@ mod tests {
     fn the_initial_snapshot_is_silent_and_player_imports_sound_when_changed() {
         let mut world = Game::new(sim::start());
         let mut state = world.state();
-        state.sim.glyphs[0].as_mut().unwrap().at = Hex::new(-8, 1);
+        state.glyphs[0].as_mut().unwrap().at = Hex::new(-8, 1);
         Input::Restore(Box::new(state.clone())).apply(&mut world);
         assert!(world.actions.is_empty());
-        Input::Import(Box::new(state.sim.clone())).apply(&mut world);
+        Input::Import(Box::new(state.clone())).apply(&mut world);
         assert!(world.actions.is_empty());
         Input::Import(Box::new(sim::start())).apply(&mut world);
         assert_eq!(
@@ -282,117 +179,6 @@ mod tests {
         assert_eq!(record.inputs[4].1, Input::Pointer(next));
         assert_eq!(record.inputs[5], (f64::from(0.025f32) * 2.0, key));
         assert!(world.running);
-    }
-}
-impl Record {
-    pub fn decode(text: &str) -> Result<Self, String> {
-        let mut record: Self = serde_json::from_str(text).map_err(|error| error.to_string())?;
-        if record.build != persist::BUILD_TAG || record.seed != 0 {
-            return Err("The record belongs to a different build or seed.".into());
-        }
-        let mut elapsed = 0.0;
-        for (at, input) in &mut record.inputs {
-            if let Input::Frame(dt) = input {
-                if !dt.is_finite() || *dt < 0.0 {
-                    return Err("Invalid clock.".into());
-                }
-                elapsed += f64::from(*dt);
-            }
-            if !at.is_finite() || (*at - elapsed).abs() > 0.000001 || !input.valid() {
-                return Err("Invalid input.".into());
-            }
-            *at = elapsed;
-        }
-        let mut world = Game::new(sim::start());
-        for (_, input) in &record.inputs {
-            if !input.valid_target(&world) {
-                return Err("Invalid target.".into());
-            }
-            input.apply(&mut world);
-        }
-        Ok(record)
-    }
-
-    pub fn duration(&self) -> f64 {
-        self.inputs.last().map_or(0.0, |(at, _)| *at)
-    }
-
-    fn world_at(&self, end: usize) -> Game {
-        let mut world = Game::new(sim::start());
-        for (_, input) in &self.inputs[..end] {
-            input.apply(&mut world);
-        }
-        world.clipboard = None;
-        world.score = None;
-        world.actions.clear();
-        world.overworld.actions.clear();
-        world
-    }
-}
-
-impl Input {
-    fn valid(&self) -> bool {
-        let point = |point: &Vec2| point.is_finite() && point.abs().max_element() <= 1_000_000.0;
-        fn cell(cell: Hex) -> bool {
-            cell.q.unsigned_abs() <= 1_000_000 && cell.r.unsigned_abs() <= 1_000_000
-        }
-        fn coordinates(sim: &Sim) -> bool {
-            sim.arms.iter().all(|arm| cell(arm.pivot))
-                && sim.glyphs.iter().flatten().all(|glyph| cell(glyph.at))
-                && sim.atoms.iter().flatten().all(|atom| cell(atom.pos))
-                && sim
-                    .portals
-                    .iter()
-                    .flatten()
-                    .all(|portal| cell(portal.at) && coordinates(&portal.sim))
-        }
-        match self {
-            Self::Pointer(p) => {
-                p.world.as_ref().is_none_or(point)
-                    && p.screen.as_ref().is_none_or(point)
-                    && p.cell.is_none_or(cell)
-                    && point(&p.viewport.cam)
-                    && point(&p.viewport.size)
-                    && p.viewport.size.cmpgt(Vec2::ZERO).all()
-                    && p.viewport.scale.is_finite()
-                    && p.viewport.scale > 0.0
-            }
-            Self::Press { point: at, .. } => point(at),
-            Self::Release(at) => at.is_none_or(cell),
-            Self::Pin(_, at, _) | Self::Card(_, at, _) | Self::MoveCard(at) => point(at),
-            Self::ScaleCard(_, scale) => scale.is_finite() && *scale > 0.0,
-            Self::Wheel(delta, _) => point(delta),
-            Self::Import(sim) | Self::Paste(sim) => {
-                coordinates(sim)
-                    && persist::encode(sim)
-                        .ok()
-                        .is_some_and(|text| persist::decode(&text).is_ok())
-            }
-            Self::Restore(state) => {
-                coordinates(&state.sim)
-                    && persist::encode_state(state)
-                        .ok()
-                        .is_some_and(|text| persist::decode_state(&text).is_ok())
-            }
-            _ => true,
-        }
-    }
-
-    fn valid_target(&self, world: &Game) -> bool {
-        match self {
-            Self::Press { target, .. } => target.is_none_or(|id| match id {
-                Id::Portal(i) => world.shown().portals.get(i).is_some_and(Option::is_some),
-                Id::Arm(i) => i < world.shown().arms.len(),
-                Id::Glyph(i) => world.shown().glyphs.get(i).is_some_and(Option::is_some),
-                Id::Atom(i) => world.shown().atoms.get(i).is_some_and(Option::is_some),
-            }),
-            Self::Tape { arm, cursor } => world
-                .shown()
-                .arms
-                .get(*arm)
-                .is_some_and(|a| *cursor <= a.tape.len()),
-            _ => true,
-        }
     }
 }
 
@@ -510,7 +296,9 @@ pub fn argument(args: &mut Vec<String>) -> Option<Record> {
     Some(
         std::fs::read_to_string(path)
             .map_err(|error| error.to_string())
-            .and_then(|text| Record::decode(&text))
+            .and_then(|text| {
+                Record::decode(&text, persist::BUILD_TAG).map_err(|error| error.to_string())
+            })
             .unwrap_or_else(|error| {
                 eprintln!("{error}");
                 std::process::exit(1);
@@ -573,7 +361,7 @@ mod replay_tests {
         }
         assert!(live.sim().tick > 3);
         let text = serde_json::to_string(&recording.record).unwrap();
-        let mut record = Record::decode(&text).unwrap();
+        let mut record = Record::decode(&text, crate::persist::BUILD_TAG).unwrap();
         for (_, input) in &mut record.inputs {
             if let Input::Pointer(pointer) = input {
                 pointer.viewport.size = Vec2::new(400.0, 1000.0);
@@ -588,87 +376,6 @@ mod replay_tests {
             playback.advance(&mut replayed, 0.025);
             assert_eq!(format!("{replayed:?}").into_bytes(), bytes);
         }
-    }
-
-    #[test]
-    fn decode_checks_all_inputs_before_replay_and_rejects_extreme_coordinates() {
-        let mut record = Session::new(&Game::new(sim::start()).state()).record;
-        for value in [f32::MAX, 1e30, 1_000_001.0, -1_000_001.0, -1e30, f32::MIN] {
-            for point in [Vec2::new(value, 0.0), Vec2::new(0.0, value)] {
-                let mut initial = Sim::empty();
-                initial.arms.push(Arm::new(
-                    sim::ArmLength::One,
-                    Hex::new(-10, -10),
-                    0,
-                    Vec::new(),
-                ));
-                record.inputs = vec![
-                    (
-                        0.0,
-                        Input::Restore(Box::new(persist::State { sim: initial })),
-                    ),
-                    (0.0, Input::Key(KeyCode::Space, false)),
-                    (
-                        0.0,
-                        Input::Press {
-                            point,
-                            target: Some(Id::Arm(0)),
-                        },
-                    ),
-                    (0.0, Input::Drag),
-                ];
-                assert_eq!(
-                    Record::decode(&serde_json::to_string(&record).unwrap()).unwrap_err(),
-                    "Invalid input."
-                );
-                record.inputs = vec![
-                    (
-                        0.0,
-                        Input::Tape {
-                            arm: usize::MAX,
-                            cursor: 0,
-                        },
-                    ),
-                    (
-                        0.0,
-                        Input::Press {
-                            point,
-                            target: None,
-                        },
-                    ),
-                    (0.0, Input::Drag),
-                ];
-                assert_eq!(
-                    Record::decode(&serde_json::to_string(&record).unwrap()).unwrap_err(),
-                    "Invalid input."
-                );
-            }
-        }
-        for value in [i32::MIN, i32::MAX] {
-            record.inputs = vec![(0.0, Input::Release(Some(Hex::new(value, 0))))];
-            assert!(Record::decode(&serde_json::to_string(&record).unwrap()).is_err());
-        }
-        record.inputs = vec![
-            (
-                0.0,
-                Input::Press {
-                    point: Vec2::new(1000.0, -1000.0),
-                    target: None,
-                },
-            ),
-            (0.0, Input::Drag),
-        ];
-        assert!(Record::decode(&serde_json::to_string(&record).unwrap()).is_ok());
-    }
-
-    #[test]
-    fn replay_refuses_other_builds_and_invalid_clocks() {
-        let mut record = Session::new(&Game::new(sim::start()).state()).record;
-        record.build = "another-build".into();
-        assert!(Record::decode(&serde_json::to_string(&record).unwrap()).is_err());
-        record.build = persist::BUILD_TAG.into();
-        record.inputs.push((0.0, Input::Frame(-0.1)));
-        assert!(Record::decode(&serde_json::to_string(&record).unwrap()).is_err());
     }
 
     #[test]

@@ -13,7 +13,9 @@ pub fn run(args: &[String]) -> Option<i32> {
     };
     let result = std::fs::read_to_string(path)
         .map_err(|error| error.to_string())
-        .and_then(|text| Record::decode(&text));
+        .and_then(|text| {
+            Record::decode(&text, crate::persist::BUILD_TAG).map_err(|error| error.to_string())
+        });
     Some(match result {
         Ok(record) => {
             println!(
@@ -79,8 +81,9 @@ struct ArmEdits {
 }
 
 pub(super) fn summarize(record: &Record) -> Value {
-    use crate::{Back, Focus, Game as World, Location, card_item, palette, sim};
+    use crate::{Focus, Game as World, Location, card_item, palette, sim};
     use sim::{GlyphKind, Id, Machine, TickEvent};
+    use ziral_editor::edit::Back;
     let mut world = World::new(sim::start());
     let rows: Vec<_> = palette().collect();
     let mut touched = vec![false; rows.len()];
@@ -521,7 +524,7 @@ mod tests {
         session.send(&mut world, Input::Focus(Some(0)));
         session.send(&mut world, Input::Key(KeyCode::KeyG, false));
         session.send(&mut world, Input::Tape { arm: 0, cursor: 0 });
-        let grab = crate::KEYS
+        let grab = ziral_editor::keys::KEYS
             .iter()
             .find(|key| key.instr == Instr::Grab)
             .unwrap()
@@ -551,7 +554,7 @@ mod tests {
             .push(Arm::new(ArmLength::One, Hex::new(5, 0), 0, Vec::new()));
         let mut world = World::new(initial);
         let mut session = Session::new(&world.state());
-        let grab = crate::KEYS
+        let grab = ziral_editor::keys::KEYS
             .iter()
             .find(|key| key.instr == Instr::Grab)
             .unwrap()

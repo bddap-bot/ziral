@@ -1054,6 +1054,20 @@ impl Sim {
             .chain(atoms.filter_map(|(i, a)| a.map(|_| Id::Atom(i))))
     }
 
+    /// What `id` names.
+    ///
+    /// # Panics
+    ///
+    /// If `id` names nothing in this simulation.
+    pub fn item(&self, id: Id) -> Item {
+        match id {
+            Id::Portal(_) => Item::Machine(Machine::Portal),
+            Id::Arm(i) => Item::Machine(self.arms[i].machine()),
+            Id::Glyph(i) => Item::Machine(Machine::Glyph(self.glyphs[i].unwrap().kind)),
+            Id::Atom(i) => Item::Atom(self.atoms[i].unwrap().kind),
+        }
+    }
+
     pub fn stands(&self, id: Id) -> impl Iterator<Item = Hex> + '_ {
         let (arm, glyph, atom) = match id {
             Id::Portal(i) => (Some(self.portals[i].as_ref().unwrap().at), None, None),
@@ -1640,9 +1654,12 @@ pub fn layout() -> Sim {
     sim
 }
 
+/// Where [`start`] places its portal.
+pub const START_PORTAL: Hex = Hex::new(2, 1);
+
 pub fn start() -> Sim {
     let mut sim = Sim::empty();
-    let mut portal = Portal::new(Hex::new(2, 1));
+    let mut portal = Portal::new(START_PORTAL);
     portal.sim = fixture(Machine::Arm(ArmLength::One)).sim;
     sim.portals.push(Some(portal));
     sim.glyphs

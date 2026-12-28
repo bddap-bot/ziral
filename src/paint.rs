@@ -1,4 +1,4 @@
-use crate::look::{self, ATOM_RADIUS, HEX, Role, hex_at, hex_norm, px};
+use crate::look::{self, hex_norm};
 use crate::sim::{DIRS, Hex, Machine, ORIGIN};
 use bevy::math::Vec2;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
@@ -9,6 +9,7 @@ use std::io::Write;
 use std::ops::Add;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use ziral_editor::geometry::{ATOM_RADIUS, HEX, OPENING, Role, footprint, hex_at, px, quad};
 
 const PX_PER_HEX: f32 = 256.0;
 const LAYOUT_PX: u32 = 1024;
@@ -88,7 +89,7 @@ fn prompt(manifest: &Manifest, item: Machine) -> String {
 }
 
 fn hand(item: Machine) -> Option<Vec2> {
-    look::footprint(item)
+    footprint(item)
         .iter()
         .find(|cell| cell.role == Role::Hand)
         .map(|cell| px(cell.at))
@@ -102,7 +103,7 @@ fn like(manifest: &Manifest, item: Machine) -> Option<Machine> {
 }
 
 fn side(item: Machine) -> u32 {
-    (look::quad(item).side / HEX * PX_PER_HEX).round() as u32
+    (quad(item).side / HEX * PX_PER_HEX).round() as u32
 }
 
 #[derive(Clone, Copy)]
@@ -114,7 +115,7 @@ struct Frame {
 
 impl Frame {
     fn new(item: Machine, px: u32) -> Self {
-        let quad = look::quad(item);
+        let quad = quad(item);
         Frame {
             centre: quad.centre,
             side: quad.side,
@@ -140,7 +141,7 @@ struct Footprint {
 
 impl Footprint {
     fn of(item: Machine) -> Self {
-        let hexes: Vec<Hex> = look::footprint(item).iter().map(|cell| cell.at).collect();
+        let hexes: Vec<Hex> = footprint(item).iter().map(|cell| cell.at).collect();
         let mut ring: Vec<Hex> = hexes
             .iter()
             .flat_map(|hex| DIRS.map(|dir| hex.add(dir)))
@@ -178,7 +179,7 @@ impl Footprint {
 
 fn layout(item: Machine) -> RgbaImage {
     let frame = Frame::new(item, LAYOUT_PX);
-    let footprint = look::footprint(item);
+    let footprint = footprint(item);
     let shape = Footprint::of(item);
     let body = look::machine(item)
         .glaze
@@ -214,13 +215,11 @@ fn layout(item: Machine) -> RgbaImage {
                 (BEAM * HEX - at.distance(pivot + (hand - pivot) * along.clamp(0.0, 1.0)))
                     .max((INSET - hex_norm(d.x, d.y)) * HEX)
             }
-            None if item == Machine::Portal => {
-                shape.depth(at).min(look::OPENING.body(at - px(ORIGIN)))
-            }
+            None if item == Machine::Portal => shape.depth(at).min(OPENING.body(at - px(ORIGIN))),
             None => shape.depth(at),
         });
         let hole = match item {
-            Machine::Portal => frame.cover(look::OPENING.depth(at - px(ORIGIN))),
+            Machine::Portal => frame.cover(OPENING.depth(at - px(ORIGIN))),
             _ => 0.0,
         };
         let mix = |a: [u8; 3], b: [u8; 3], t: f32| {
@@ -383,10 +382,10 @@ fn finish(item: Machine, raw: &RgbaImage) -> Result<Sprite, String> {
         let rgb = rgb(pixel);
         let depth = shape.depth(frame.world(x, y));
         let hole = match item {
-            Machine::Portal => look::OPENING.depth(frame.world(x, y) - px(ORIGIN)),
+            Machine::Portal => OPENING.depth(frame.world(x, y) - px(ORIGIN)),
             _ => f32::NEG_INFINITY,
         };
-        let core = hole - look::OPENING.fringe;
+        let core = hole - OPENING.fringe;
         let open = core > 0.0;
         let inside = frame.cover(depth) * (1.0 - frame.cover(core + 0.5 * frame.side / frame.px));
         let held = match (offset, hand(item)) {
@@ -399,7 +398,7 @@ fn finish(item: Machine, raw: &RgbaImage) -> Result<Sprite, String> {
         let alpha = painted * inside;
         covered += inside;
         filled += alpha;
-        if (-look::OPENING.rim..0.0).contains(&hole) {
+        if (-OPENING.rim..0.0).contains(&hole) {
             lip += 1.0;
             lined += alpha;
         }
@@ -874,7 +873,7 @@ mod tests {
     fn a_ball_moved_off_its_tile_centre_is_rejected() {
         for item in arms() {
             let raw = layout(item);
-            let shift = (0.05 * HEX / look::quad(item).side * LAYOUT_PX as f32).round() as u32;
+            let shift = (0.05 * HEX / quad(item).side * LAYOUT_PX as f32).round() as u32;
             let moved = RgbaImage::from_fn(LAYOUT_PX, LAYOUT_PX, |x, y| {
                 *raw.get_pixel(x.saturating_sub(shift), y)
             });
@@ -918,8 +917,7 @@ mod tests {
         let opaque = image
             .enumerate_pixels()
             .filter(|(x, y, p)| {
-                p[3] > 0
-                    && look::OPENING.depth(frame.world(*x, *y) - px(ORIGIN)) > look::OPENING.fringe
+                p[3] > 0 && OPENING.depth(frame.world(*x, *y) - px(ORIGIN)) > OPENING.fringe
             })
             .count();
         assert_eq!(opaque, 0, "the portal paints {opaque} px inside its hole");
@@ -931,7 +929,7 @@ mod tests {
         let mut raw = layout(item);
         let frame = Frame::new(item, raw.width());
         for (x, y, pixel) in raw.enumerate_pixels_mut() {
-            if look::OPENING.depth(frame.world(x, y) - px(ORIGIN)) > -2.0 * look::OPENING.rim {
+            if OPENING.depth(frame.world(x, y) - px(ORIGIN)) > -2.0 * OPENING.rim {
                 *pixel = image::Rgba([0, 0, 0, 0]);
             }
         }
