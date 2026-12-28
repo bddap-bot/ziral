@@ -1,5 +1,5 @@
 use crate::sim::{
-    ArmLength, Atom, AtomKind, Bond, BondKind, DIRS, Glyph, GlyphKind, Hex, Instr, Item,
+    Arm, ArmLength, Atom, AtomKind, Bond, BondKind, DIRS, Glyph, GlyphKind, Hex, Instr, Item,
     MAX_COMPOUND_ATOMS, Machine, Sim, Spin, Tier,
 };
 use std::fmt;
@@ -190,17 +190,133 @@ pub fn source_upgrade() -> &'static Form {
         .1
 }
 
+/// Why a simulation cannot be written as a [`Fragment`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FragmentError {
+    /// It holds a portal.
+    Portal,
+    /// It holds a machine that a player cannot place.
+    Unplaceable(GlyphKind),
+    /// A machine faces, or an arm's tape moves it, in none of the six directions.
+    Direction(usize),
+    /// A machine at this cell reaches past the end of the grid.
+    OutsideGrid(Hex),
+    /// A bond joins an atom to itself, to nothing, or to an atom it is already bonded to.
+    Bond,
+    /// One of its six turns does not fit in the grid.
+    TooWide,
+    /// Its parts overlap, or a compound has more than [`MAX_COMPOUND_ATOMS`] atoms.
+    Overfull,
+}
+
+impl fmt::Display for FragmentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Portal => f.write_str("a portal cannot be copied"),
+            Self::Unplaceable(kind) => write!(f, "{kind:?} cannot be copied"),
+            Self::Direction(dir) => write!(f, "{dir} is not one of six directions"),
+            Self::OutsideGrid(at) => {
+                write!(f, "the machine at {} reaches outside the grid", cell(*at))
+            }
+            Self::Bond => f.write_str("a bond is not between two atoms, or is there twice"),
+            Self::TooWide => f.write_str("the fragment cannot turn inside the grid"),
+            Self::Overfull => {
+                f.write_str("the fragment overlaps itself or has too large a compound")
+            }
+        }
+    }
+}
+
+impl std::error::Error for FragmentError {}
+
+/// Why a text does not parse as a [`Form`] or a [`Fragment`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ParseError {
+    /// A token is not what its place in the text calls for.
+    Unexpected {
+        token: String,
+        expected: &'static str,
+    },
+    /// A token or line stands on a cell already taken.
+    Overlap(String),
+    /// A bond joins a cell to itself, to no atom, or to a cell it is already bonded to.
+    Bond(String),
+    /// A compound has no atom.
+    Empty,
+    /// A compound has this many atoms, over [`MAX_COMPOUND_ATOMS`].
+    TooManyAtoms(usize),
+    /// The bonds do not join every atom of a compound.
+    Disconnected,
+    /// The text parses, and what it describes is not a fragment.
+    Fragment(FragmentError),
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unexpected { token, expected } => write!(f, "{token:?} is not {expected}"),
+            Self::Overlap(text) => write!(f, "{text:?} stands on a cell already taken"),
+            Self::Bond(token) => write!(f, "{token:?} is not a new bond between two atoms"),
+            Self::Empty => f.write_str("no atom"),
+            Self::TooManyAtoms(count) => write!(f, "{count} atoms, over {MAX_COMPOUND_ATOMS}"),
+            Self::Disconnected => f.write_str("not one compound"),
+            Self::Fragment(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+impl From<FragmentError> for ParseError {
+    fn from(error: FragmentError) -> Self {
+        Self::Fragment(error)
+    }
+}
+
+fn unexpected(token: &str, expected: &'static str) -> ParseError {
+    ParseError::Unexpected {
+        token: token.to_owned(),
+        expected,
+    }
+}
+
+/// A compound up to translation and rotation: two compounds are the same molecule exactly when
+/// their forms are equal.
+///
+/// Written as atoms, a kind letter and a cell, then bonds, two cells joined by `-` or `=`:
+///
+/// ```
+/// use ziral_sim::form::Form;
+///
+/// let form: Form = "B0,0 B0,1 0,0-0,1".parse()?;
+/// assert_eq!(form.to_string(), "B0,0 B0,1 0,0-0,1");
+/// assert_eq!(form, "B3,5 B4,5 3,5-4,5".parse()?);
+/// # Ok::<(), ziral_sim::form::ParseError>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Form {
     atoms: Vec<(Hex, AtomKind)>,
     bonds: Vec<(Hex, Hex, BondKind)>,
 }
 
+/// Loose machines and compounds a player can copy, in the one position and rotation that every
+/// copy of them shares.
+///
+/// Written as one compound or machine a line. An arm is its length, cell, direction, tape and
+/// tape position; another machine is its name, cell and direction:
+///
+/// ```
+/// use ziral_sim::form::Fragment;
+///
+/// let fragment: Fragment = "arm 1 2,0 1 FwR 1\nbonder 0,2 4".parse()?;
+/// assert_eq!(fragment.into_sim().arms[0].tape.len(), 3);
+/// # Ok::<(), ziral_sim::form::ParseError>(())
+/// ```
 #[derive(Clone, Debug)]
 pub struct Fragment(Sim);
 
 impl Fragment {
-    pub fn of(sim: &Sim) -> Result<Fragment, String> {
+    pub fn of(sim: &Sim) -> Result<Fragment, FragmentError> {
         validate_fragment(sim)?;
         let posed = (0..6)
             .map(|turn| posed(sim, turn))
@@ -208,9 +324,11 @@ impl Fragment {
             .into_iter()
             .min_by_key(fragment_key)
             .expect("six turns");
-        validate_fragment(&posed)?;
+        validate_fragment(&posed).map_err(|_| FragmentError::TooWide)?;
         validate_turns(&posed)?;
-        Ok(Fragment(parse_fragment(&fragment_text(&posed))?))
+        parse_fragment(&fragment_text(&posed))
+            .map(Fragment)
+            .map_err(|_| FragmentError::Overfull)
     }
 
     pub fn into_sim(self) -> Sim {
@@ -365,76 +483,66 @@ fn footprint_fits(kind: GlyphKind, at: Hex, dir: usize) -> bool {
     })
 }
 
-fn validate_fragment(sim: &Sim) -> Result<(), String> {
+fn reach(arm: &Arm) -> Result<Hex, FragmentError> {
+    arm.pivot
+        .checked_add(DIRS[arm.dir].scale(arm.length.cells()))
+        .ok_or(FragmentError::OutsideGrid(arm.pivot))
+}
+
+fn validate_fragment(sim: &Sim) -> Result<(), FragmentError> {
     if sim.portals.iter().any(Option::is_some) {
-        return Err("a portal interior cannot be copied as a recipe fragment".to_owned());
+        return Err(FragmentError::Portal);
     }
     for glyph in sim.glyphs.iter().flatten() {
-        match glyph.kind {
-            GlyphKind::Source | GlyphKind::SourceTwo => {
-                return Err("a source cannot be copied".to_string());
-            }
-            GlyphKind::Converter(AtomKind::Base | AtomKind::Plum | AtomKind::Jade) => {
-                return Err("only amber and cobalt have converters".to_string());
-            }
-            _ => {}
+        if matches!(
+            glyph.kind,
+            GlyphKind::Source
+                | GlyphKind::SourceTwo
+                | GlyphKind::Converter(AtomKind::Base | AtomKind::Plum | AtomKind::Jade)
+        ) {
+            return Err(FragmentError::Unplaceable(glyph.kind));
         }
         if glyph.dir >= 6 {
-            return Err(format!("{} is not one of six turns", glyph.dir));
+            return Err(FragmentError::Direction(glyph.dir));
         }
         if !footprint_fits(glyph.kind, glyph.at, glyph.dir) {
-            return Err(format!(
-                "{} has a footprint outside the grid",
-                cell(glyph.at)
-            ));
+            return Err(FragmentError::OutsideGrid(glyph.at));
         }
     }
     for arm in &sim.arms {
-        if arm.dir >= 6 {
-            return Err(format!("{} is not one of six turns", arm.dir));
+        let moves = arm.tape.iter().filter_map(|instr| match instr {
+            Instr::Move(dir) => Some(*dir),
+            _ => None,
+        });
+        if let Some(dir) = moves.chain([arm.dir]).find(|dir| *dir >= 6) {
+            return Err(FragmentError::Direction(dir));
         }
-        if arm
-            .tape
-            .iter()
-            .any(|instr| matches!(instr, Instr::Move(dir) if *dir >= 6))
-        {
-            return Err("an arm tape has an invalid move".to_string());
-        }
-        if arm
-            .pivot
-            .checked_add(DIRS[arm.dir].scale(arm.length.cells()))
-            .is_none()
-        {
-            return Err(format!(
-                "{} has a footprint outside the grid",
-                cell(arm.pivot)
-            ));
-        }
+        reach(arm)?;
     }
-    for bond in &sim.bonds {
-        for end in [bond.a, bond.b] {
-            if sim.atoms.get(end).and_then(Option::as_ref).is_none() {
-                return Err("a bond joins no atom".to_string());
-            }
+    let missing = |id: usize| sim.atoms.get(id).and_then(Option::as_ref).is_none();
+    for (i, bond) in sim.bonds.iter().enumerate() {
+        if bond.a == bond.b
+            || missing(bond.a)
+            || missing(bond.b)
+            || sim.bond_between(bond.a, bond.b) != Some(i)
+        {
+            return Err(FragmentError::Bond);
         }
     }
     Ok(())
 }
 
-fn validate_turns(sim: &Sim) -> Result<(), String> {
-    let hands = sim.arms.iter().map(|arm| {
-        arm.pivot
-            .checked_add(DIRS[arm.dir].scale(arm.length.cells()))
-            .expect("a valid arm")
-    });
-    let cells = sim.ids().flat_map(|id| sim.stands(id)).chain(hands);
-    if cells.into_iter().any(|at| {
+fn validate_turns(sim: &Sim) -> Result<(), FragmentError> {
+    let hands = sim.arms.iter().map(|arm| reach(arm).expect("a valid arm"));
+    let mut cells = sim.ids().flat_map(|id| sim.stands(id)).chain(hands);
+    let leaves = |at: Hex| {
         (0..6).any(|turn| {
             let (q, r) = wide_turn(at, turn);
             i32::try_from(q).is_err() || i32::try_from(r).is_err()
         })
-    }) {
-        return Err("the fragment cannot turn inside the grid".to_string());
+    };
+    if cells.any(leaves) {
+        return Err(FragmentError::TooWide);
     }
     Ok(())
 }
@@ -581,7 +689,7 @@ fn wide_turn(at: Hex, turn: usize) -> (i64, i64) {
     }
 }
 
-fn posed(sim: &Sim, turn: usize) -> Result<Sim, String> {
+fn posed(sim: &Sim, turn: usize) -> Result<Sim, FragmentError> {
     let ids: Vec<usize> = sim
         .atoms
         .iter()
@@ -606,7 +714,7 @@ fn posed(sim: &Sim, turn: usize) -> Result<Sim, String> {
         let r = i32::try_from(position.1 - origin.1);
         match (q, r) {
             (Ok(q), Ok(r)) => Ok(Hex::new(q, r)),
-            _ => Err("fragment coordinates are too far apart".to_string()),
+            _ => Err(FragmentError::TooWide),
         }
     };
     let mut posed = sim.fragment(&ids, Hex::new(0, 0));
@@ -614,18 +722,17 @@ fn posed(sim: &Sim, turn: usize) -> Result<Sim, String> {
         .arms
         .iter()
         .map(|a| {
-            let mut arm =
-                crate::sim::Arm::new(a.length, at(a.pivot)?, (a.dir + turn) % 6, a.tape.clone());
+            let mut arm = Arm::new(a.length, at(a.pivot)?, (a.dir + turn) % 6, a.tape.clone());
             arm.pc = a.pc;
             Ok(arm)
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Result<_, _>>()?;
     posed.glyphs = sim
         .glyphs
         .iter()
         .flatten()
         .map(|g| Ok(Some(Glyph::new(g.kind, at(g.at)?, (g.dir + turn) % 6))))
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Result<_, _>>()?;
     for (atom, id) in posed.atoms.iter_mut().flatten().zip(ids) {
         atom.pos = at(sim.atoms[id].unwrap().pos)?;
     }
@@ -638,154 +745,134 @@ impl fmt::Display for Fragment {
     }
 }
 
-fn parse_cell(text: &str) -> Result<Hex, String> {
-    let bad = || format!("{text:?} is not a cell");
-    let (q, r) = text.split_once(',').ok_or_else(bad)?;
-    let coordinate = |s: &str| {
-        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| s.parse::<i32>().ok())
-            .flatten()
-            .ok_or_else(bad)
-    };
-    Ok(Hex::new(coordinate(q)?, coordinate(r)?))
+fn number<T: FromStr>(text: &str) -> Option<T> {
+    // `parse` alone would admit a sign.
+    text.bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| text.parse().ok())
+        .flatten()
 }
 
-fn parse_compound(text: &str) -> Result<Sim, String> {
+fn parse_cell(text: &str) -> Result<Hex, ParseError> {
+    text.split_once(',')
+        .and_then(|(q, r)| Some(Hex::new(number(q)?, number(r)?)))
+        .ok_or_else(|| unexpected(text, "a cell"))
+}
+
+fn parse_turn(text: &str) -> Result<usize, ParseError> {
+    number(text)
+        .filter(|dir| *dir < 6)
+        .ok_or_else(|| unexpected(text, "one of six turns"))
+}
+
+fn parse_compound(text: &str) -> Result<Sim, ParseError> {
     let mut sim = Sim::empty();
     let (atoms, bonds): (Vec<&str>, Vec<&str>) = text
         .split_whitespace()
         .partition(|token| token.starts_with(|c: char| c.is_ascii_alphabetic()));
     for token in atoms {
         let kind = kind(token.chars().next().unwrap())
-            .ok_or_else(|| format!("{token:?} is no atom kind"))?;
+            .ok_or_else(|| unexpected(token, "an atom of a known kind"))?;
         let pos = parse_cell(&token[1..])?;
         if sim.atom_at(pos).is_some() {
-            return Err(format!("two atoms at {token:?}"));
+            return Err(ParseError::Overlap(token.to_owned()));
         }
         sim.spawn(Atom { kind, pos });
     }
     for token in bonds {
         let k = token
             .find(['-', '='])
-            .ok_or_else(|| format!("{token:?} is neither an atom nor a bond"))?;
+            .ok_or_else(|| unexpected(token, "an atom or a bond"))?;
         let kind = match &token[k..=k] {
             "-" => BondKind::Single,
             _ => BondKind::Double,
         };
-        let end = |s: &str| {
-            sim.atom_at(parse_cell(s)?)
-                .ok_or_else(|| format!("{token:?} bonds a cell with no atom"))
-        };
+        let bad = || ParseError::Bond(token.to_owned());
+        let end = |s: &str| sim.atom_at(parse_cell(s)?).ok_or_else(bad);
         let (a, b) = (end(&token[..k])?, end(&token[k + 1..])?);
-        if a == b {
-            return Err(format!("{token:?} bonds a cell to itself"));
-        }
-        if sim.bond_between(a, b).is_some() {
-            return Err(format!("{token:?} bonds twice"));
+        if a == b || sim.bond_between(a, b).is_some() {
+            return Err(bad());
         }
         sim.bonds.push(Bond { a, b, kind });
     }
     let count = sim.atoms.len();
     if count == 0 {
-        return Err("no atom".to_string());
+        return Err(ParseError::Empty);
     }
     if count > MAX_COMPOUND_ATOMS {
-        return Err(format!("{count} atoms, over {MAX_COMPOUND_ATOMS}"));
+        return Err(ParseError::TooManyAtoms(count));
     }
     if sim.component(0).len() != count {
-        return Err("not one compound".to_string());
+        return Err(ParseError::Disconnected);
     }
     Ok(sim)
 }
 
-fn number(text: &str, thing: &str) -> Result<usize, String> {
-    (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| text.parse::<usize>().ok())
-        .flatten()
-        .ok_or_else(|| format!("{text:?} is not a {thing}"))
-}
-
-fn parse_machine(line: &str, sim: &mut Sim) -> Result<(), String> {
-    let fields: Vec<&str> = line.split_whitespace().collect();
-    let name = fields[0];
+fn parse_machine(line: &str) -> Result<Sim, ParseError> {
     let mut machine = Sim::empty();
-    if name == "arm" {
-        if fields.len() != 6 {
-            return Err(format!("{line:?} is not an arm line"));
+    match line.split_whitespace().collect::<Vec<_>>()[..] {
+        ["arm", length, pivot, dir, tape, pc] => {
+            let length = number(length)
+                .and_then(ArmLength::from_cells)
+                .ok_or_else(|| unexpected(length, "an arm length"))?;
+            let tape = match tape {
+                "-" => Vec::new(),
+                tape => tape
+                    .chars()
+                    .map(|letter| {
+                        instruction(letter)
+                            .ok_or_else(|| unexpected(tape, "a tape of known instructions"))
+                    })
+                    .collect::<Result<_, _>>()?,
+            };
+            let mut arm = Arm::new(length, parse_cell(pivot)?, parse_turn(dir)?, tape);
+            arm.pc = number(pc).ok_or_else(|| unexpected(pc, "a tape position"))?;
+            reach(&arm)?;
+            machine.arms.push(arm);
         }
-        let length = ArmLength::from_cells(number(fields[1], "arm length")?)
-            .ok_or_else(|| format!("{} is not an arm length", fields[1]))?;
-        let pivot = parse_cell(fields[2])?;
-        let dir = number(fields[3], "turn")?;
-        if dir >= 6 {
-            return Err(format!("{} is not one of six turns", fields[3]));
+        [name, at, dir] if name != "arm" => {
+            let kind = glyph_kind(name).ok_or_else(|| unexpected(name, "a machine kind"))?;
+            let (at, dir) = (parse_cell(at)?, parse_turn(dir)?);
+            if !footprint_fits(kind, at, dir) {
+                return Err(FragmentError::OutsideGrid(at).into());
+            }
+            machine.glyphs.push(Some(Glyph::new(kind, at, dir)));
         }
-        let tape = if fields[4] == "-" {
-            Vec::new()
-        } else {
-            fields[4]
-                .chars()
-                .map(|letter| {
-                    instruction(letter)
-                        .ok_or_else(|| format!("{letter:?} is not an instruction letter"))
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        let mut arm = crate::sim::Arm::new(length, pivot, dir, tape);
-        arm.pc = number(fields[5], "program counter")?;
-        machine.arms.push(arm);
-    } else {
-        if fields.len() != 3 {
-            return Err(format!("{line:?} is not a machine line"));
-        }
-        let kind = glyph_kind(name).ok_or_else(|| format!("{name:?} is no machine kind"))?;
-        let at = parse_cell(fields[1])?;
-        let dir = number(fields[2], "turn")?;
-        if dir >= 6 {
-            return Err(format!("{} is not one of six turns", fields[2]));
-        }
-        if !footprint_fits(kind, at, dir) {
-            return Err(format!("{} has a footprint outside the grid", fields[1]));
-        }
-        machine.glyphs.push(Some(Glyph::new(kind, at, dir)));
+        _ => return Err(unexpected(line, "a machine")),
     }
-    if !sim.fits(&machine, Hex::new(0, 0), &[]) {
-        return Err(format!("{line:?} overlaps the fragment"));
-    }
-    sim.place(&machine, Hex::new(0, 0));
-    Ok(())
+    Ok(machine)
 }
 
-fn parse_fragment(text: &str) -> Result<Sim, String> {
+fn parse_fragment(text: &str) -> Result<Sim, ParseError> {
     let mut sim = Sim::empty();
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
         let first = line.split_whitespace().next().unwrap();
-        if first == "arm" || glyph_kind(first).is_some() || first == "source" {
-            parse_machine(line, &mut sim)?;
-            continue;
+        let part = if first == "arm" || glyph_kind(first).is_some() || first == "source" {
+            parse_machine(line)?
+        } else {
+            parse_compound(line)?
+        };
+        if !sim.fits(&part, Hex::new(0, 0), &[]) {
+            return Err(ParseError::Overlap(line.to_owned()));
         }
-        let compound = parse_compound(line)?;
-        if !sim.fits(&compound, Hex::new(0, 0), &[]) {
-            return Err(format!("{line:?} overlaps the fragment"));
-        }
-        sim.place(&compound, Hex::new(0, 0));
+        sim.place(&part, Hex::new(0, 0));
     }
     Ok(sim)
 }
 
 impl FromStr for Form {
-    type Err = String;
+    type Err = ParseError;
 
-    fn from_str(text: &str) -> Result<Form, String> {
+    fn from_str(text: &str) -> Result<Form, ParseError> {
         Ok(Form::of(&parse_compound(text)?))
     }
 }
 
 impl FromStr for Fragment {
-    type Err = String;
+    type Err = ParseError;
 
-    fn from_str(text: &str) -> Result<Fragment, String> {
-        Fragment::of(&parse_fragment(text)?)
+    fn from_str(text: &str) -> Result<Fragment, ParseError> {
+        Ok(Fragment::of(&parse_fragment(text)?)?)
     }
 }
 
@@ -843,32 +930,39 @@ mod tests {
             "0,1-0,0 B0,1 B0,0".parse::<Form>().unwrap(),
             *Machine::Glyph(GlyphKind::Bonder).recipe().unwrap()
         );
-        for bad in [
-            "",
-            "B0,-1",
-            "B0,+1",
-            "B-0,1",
-            "B0,0 B0,1 0,0--0,1",
-            "B0,0 0,0-0,1",
-            "B0,0 B0,1 0,0-0,1 0,1-0,0",
-            "B0,0 B0,0",
-            "B0,0 B0,1 x",
-            "B0,0 B0,1 Q0,2",
-            "B0,0 0,0-0,0",
-            "B0,0 B0,1",
-            "B0,0 B0,1 0,0-0,1 B5,5 B5,6 5,5-5,6",
+        let unexpected = |token: &str, expected| super::unexpected(token, expected);
+        let bond = |token: &str| ParseError::Bond(token.to_owned());
+        for (bad, error) in [
+            ("", ParseError::Empty),
+            ("B0,-1", unexpected("0,-1", "a cell")),
+            ("B0,+1", unexpected("0,+1", "a cell")),
+            ("B0,", unexpected("0,", "a cell")),
+            ("B-0,1", unexpected("-0,1", "a cell")),
+            ("B0,0 B0,1 0,0--0,1", unexpected("-0,1", "a cell")),
+            ("B0,0 0,0-0,1", bond("0,0-0,1")),
+            ("B0,0 B0,1 0,0-0,1 0,1-0,0", bond("0,1-0,0")),
+            ("B0,0 B0,0", ParseError::Overlap("B0,0".to_owned())),
+            ("B0,0 B0,1 x", unexpected("x", "an atom of a known kind")),
+            ("B0,0 B0,1 7", unexpected("7", "an atom or a bond")),
+            (
+                "B0,0 B0,1 Q0,2",
+                unexpected("Q0,2", "an atom of a known kind"),
+            ),
+            ("B0,0 0,0-0,0", bond("0,0-0,0")),
+            ("B0,0 B0,1", ParseError::Disconnected),
+            (
+                "B0,0 B0,1 0,0-0,1 B5,5 B5,6 5,5-5,6",
+                ParseError::Disconnected,
+            ),
         ] {
-            assert!(bad.parse::<Form>().is_err(), "{bad:?} parsed");
+            assert_eq!(bad.parse::<Form>(), Err(error), "{bad:?}");
         }
         let chain: String = (0..=MAX_COMPOUND_ATOMS as i32)
             .map(|r| format!("B0,{r}"))
             .chain((0..MAX_COMPOUND_ATOMS as i32).map(|r| format!("0,{r}-0,{}", r + 1)))
             .collect::<Vec<_>>()
             .join(" ");
-        assert_eq!(
-            chain.parse::<Form>(),
-            Err("257 atoms, over 256".to_string())
-        );
+        assert_eq!(chain.parse::<Form>(), Err(ParseError::TooManyAtoms(257)));
     }
 
     #[test]
@@ -945,7 +1039,7 @@ mod tests {
         let mut sim = Sim::empty();
         sim.glyphs
             .push(Some(Glyph::new(GlyphKind::Bonder, Hex::new(-2, 3), 5)));
-        let mut arm = crate::sim::Arm::new(
+        let mut arm = Arm::new(
             ArmLength::One,
             Hex::new(4, -1),
             2,
@@ -993,9 +1087,40 @@ mod tests {
         source
             .glyphs
             .push(Some(Glyph::new(GlyphKind::Source, Hex::new(0, 0), 0)));
-        assert!(Fragment::of(&source).is_err());
-        let too_wide = "arm 1 0,0 0 - 0\narm 1 2147483647,2147483647 0 - 0";
-        assert!(too_wide.parse::<Fragment>().is_err());
+        assert_eq!(
+            Fragment::of(&source).unwrap_err(),
+            FragmentError::Unplaceable(GlyphKind::Source)
+        );
+        let mut overfull = Sim::empty();
+        for r in 0..=MAX_COMPOUND_ATOMS {
+            overfull.spawn(Atom {
+                kind: AtomKind::Base,
+                pos: Hex::new(0, r as i32),
+            });
+        }
+        overfull.bonds = (0..MAX_COMPOUND_ATOMS)
+            .map(|a| Bond {
+                a,
+                b: a + 1,
+                kind: BondKind::Single,
+            })
+            .collect();
+        assert_eq!(
+            Fragment::of(&overfull).unwrap_err(),
+            FragmentError::Overfull
+        );
+        overfull.bonds.truncate(1);
+        overfull.bonds.push(Bond {
+            a: 1,
+            b: 0,
+            kind: BondKind::Double,
+        });
+        assert_eq!(Fragment::of(&overfull).unwrap_err(), FragmentError::Bond);
+        let past_the_edge = "arm 1 0,0 0 - 0\narm 1 2147483647,2147483647 0 - 0";
+        assert_eq!(
+            past_the_edge.parse::<Fragment>().unwrap_err(),
+            ParseError::Fragment(FragmentError::OutsideGrid(Hex::new(i32::MAX, i32::MAX)))
+        );
     }
 
     #[test]
@@ -1005,13 +1130,13 @@ mod tests {
             .push(Some(Glyph::new(GlyphKind::SecondBond, Hex::new(7, 4), 3)));
         sim.glyphs
             .push(Some(Glyph::new(GlyphKind::Bonder, Hex::new(0, 0), 0)));
-        sim.arms.push(crate::sim::Arm::new(
+        sim.arms.push(Arm::new(
             ArmLength::One,
             Hex::new(8, 6),
             2,
             vec![Instr::Wait],
         ));
-        sim.arms.push(crate::sim::Arm::new(
+        sim.arms.push(Arm::new(
             ArmLength::One,
             Hex::new(1, 2),
             1,
@@ -1039,22 +1164,38 @@ mod tests {
 
     #[test]
     fn fragment_parser_refuses_machine_footprints_that_overflow() {
-        assert!("bonder 2147483647,0 0".parse::<Fragment>().is_err());
-        assert!(
-            "output-3 2147483647,2147483647 0"
-                .parse::<Fragment>()
-                .is_err()
+        for (text, at) in [
+            ("bonder 2147483647,0 0", Hex::new(i32::MAX, 0)),
+            (
+                "output-3 2147483647,2147483647 0",
+                Hex::new(i32::MAX, i32::MAX),
+            ),
+            (
+                "arm 1 0,0 0 - 0\narm 1 0,2147483647 5 - 0",
+                Hex::new(0, i32::MAX),
+            ),
+        ] {
+            assert_eq!(
+                text.parse::<Fragment>().unwrap_err(),
+                ParseError::Fragment(FragmentError::OutsideGrid(at))
+            );
+        }
+        assert_eq!(
+            "arm 1 0,0 6 - 0".parse::<Fragment>().unwrap_err(),
+            unexpected("6", "one of six turns")
         );
-        assert!(
-            "arm 1 0,0 0 - 0\narm 1 0,2147483647 5 - 0"
-                .parse::<Fragment>()
-                .is_err()
+        assert_eq!(
+            "B0,0\nB0,0".parse::<Fragment>().unwrap_err(),
+            ParseError::Overlap("B0,0".to_owned())
         );
     }
 
     #[test]
     fn fragment_parser_refuses_a_fragment_that_cannot_turn() {
         let text = "B0,1000000000\nB0,2000000000\nB1000000000,0\nB1000000000,2000000000\nB2000000000,0\nB2000000000,1000000000";
-        assert!(text.parse::<Fragment>().is_err());
+        assert_eq!(
+            text.parse::<Fragment>().unwrap_err(),
+            ParseError::Fragment(FragmentError::TooWide)
+        );
     }
 }

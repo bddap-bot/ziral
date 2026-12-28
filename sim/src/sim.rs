@@ -2,12 +2,14 @@ use crate::form::{AtomRoute, CRAFT_RECIPE_COUNT, Form, atom_route, recipes};
 use serde::{Deserialize, Serialize};
 use std::ops::{Add, Sub};
 
+/// A cell in axial coordinates: `q` steps right, `r` steps up and to the right.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Hex {
     pub q: i32,
     pub r: i32,
 }
 
+/// The steps to a cell's six neighbours, clockwise from the right. A direction is an index into this.
 pub const DIRS: [Hex; 6] = [
     Hex { q: 1, r: 0 },
     Hex { q: 1, r: -1 },
@@ -32,6 +34,7 @@ impl Hex {
         Hex::new(self.q * n, self.r * n)
     }
 
+    /// Distance in cells from [`ORIGIN`].
     pub const fn ring(self) -> i32 {
         let (q, r, s) = (self.q.abs(), self.r.abs(), (self.q + self.r).abs());
         if q >= r && q >= s {
@@ -43,6 +46,7 @@ impl Hex {
         }
     }
 
+    /// A hash of the cell, for varying what looks the same everywhere.
     pub fn scramble(self) -> u32 {
         let mut x = (self.q as u32).wrapping_mul(0x9E37_79B1);
         x ^= x >> 15;
@@ -60,6 +64,7 @@ impl Hex {
         pivot.add(d)
     }
 
+    /// This offset turned clockwise from facing 0 to facing `dir`.
     pub fn turned(self, dir: usize) -> Hex {
         (0..dir % 6).fold(self, |h, _| h.rotate(ORIGIN, Spin::Cw))
     }
@@ -254,6 +259,7 @@ impl ActivationEnergy {
     }
 }
 
+/// An arm and the program it repeats: its next instruction is `tape[pc % tape.len()]`.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Arm {
     pub length: ArmLength,
@@ -309,6 +315,7 @@ impl Arm {
         self.pivot.add(DIRS[self.dir].scale(self.length.cells()))
     }
 
+    /// The centre and spin of the turn this arm made to become `after`, if it made one.
     pub fn swung(&self, after: &Arm) -> Option<(Hex, Spin)> {
         if self.tape.is_empty() || after.pc == self.pc {
             return None;
@@ -746,6 +753,7 @@ impl Glyph {
     }
 }
 
+/// No bond forms that would join more atoms than this.
 pub const MAX_COMPOUND_ATOMS: usize = 256;
 
 pub const DEFAULT_CAP: u32 = 16;
@@ -877,6 +885,7 @@ fn snap_cap(cap: u32) -> u32 {
     }
 }
 
+/// A cell of a world that holds a world of its own. That inner world holds no portal.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Portal {
     pub at: Hex,
@@ -892,6 +901,16 @@ impl Portal {
     }
 }
 
+/// Everything that decides the future of a world: equal simulations stay equal, step for step.
+///
+/// An [`Id`] is an index into these lists. Removing a portal, glyph or atom leaves `None` behind,
+/// so the others keep their ids; removing an arm renumbers the arms after it, and the order that
+/// is left is the order in which arms act.
+///
+/// Its methods keep, and rely on, these:
+/// - every direction is below six;
+/// - every bond joins two different atoms that exist, and no two bonds join the same pair;
+/// - no two things share a cell unless [`Id::may_share`] allows it.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Sim {
     #[serde(default)]
@@ -905,6 +924,7 @@ pub struct Sim {
     pub encountered: Vec<Item>,
 }
 
+/// Names one thing in a [`Sim`].
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub enum Id {
     Portal(usize),
@@ -918,6 +938,7 @@ impl Id {
         !matches!(self, Id::Glyph(_))
     }
 
+    /// Whether the two may stand on one cell.
     pub fn may_share(self, other: Id) -> bool {
         matches!(
             (self, other),
@@ -952,6 +973,7 @@ impl Sim {
             .position(|x| (x.a == a && x.b == b) || (x.a == b && x.b == a))
     }
 
+    /// The atoms joined to `start` by bonds, `start` first.
     pub fn component(&self, start: usize) -> Vec<usize> {
         let mut seen = vec![start];
         let mut i = 0;
@@ -979,6 +1001,7 @@ impl Sim {
         arm.holding.then(|| self.atom_at(arm.hand())).flatten()
     }
 
+    /// Adds one `item` to the inventory; an item that is never stocked is dropped.
     pub fn receive(&mut self, item: Item) {
         if let Some(i) = item.index() {
             self.inventory.count[i] = self.inventory.count[i].saturating_add(1);
@@ -1003,6 +1026,7 @@ impl Sim {
         }
     }
 
+    /// Adds `atom` and returns its index. Its cell must be free.
     pub fn spawn(&mut self, atom: Atom) -> usize {
         self.encounter(Item::Atom(atom.kind));
         seat(&mut self.atoms, atom)
@@ -1013,6 +1037,7 @@ impl Sim {
         (0..self.arms.len()).find(|j| *j != i && self.held(*j).is_some_and(|id| comp.contains(&id)))
     }
 
+    /// Removes the atoms `ids` and every bond they had.
     pub fn consume(&mut self, ids: &[usize]) {
         let gone = |id: usize| ids.contains(&id);
         self.bonds.retain(|x| !gone(x.a) && !gone(x.b));
@@ -1021,6 +1046,7 @@ impl Sim {
         }
     }
 
+    /// The atoms `ids` and the bonds between them, moved so that `at` is the origin.
     pub fn fragment(&self, ids: &[usize], at: Hex) -> Sim {
         let mut sim = Sim::empty();
         for id in ids {
@@ -1068,6 +1094,7 @@ impl Sim {
         }
     }
 
+    /// The cells that `id` stands on. An arm stands on its pivot alone.
     pub fn stands(&self, id: Id) -> impl Iterator<Item = Hex> + '_ {
         let (arm, glyph, atom) = match id {
             Id::Portal(i) => (Some(self.portals[i].as_ref().unwrap().at), None, None),
@@ -1080,11 +1107,14 @@ impl Sim {
             .chain(atom)
     }
 
+    /// What stands on `cell`.
     pub fn on(&self, cell: Hex) -> impl Iterator<Item = Id> + '_ {
         self.ids()
             .filter(move |id| self.stands(*id).any(|c| c == cell))
     }
 
+    /// What stands in the way of `set` moved by `at`, not counting `picked`. A thing
+    /// in the way on several cells is repeated.
     pub fn blocked<'a>(
         &'a self,
         set: &'a Sim,
@@ -1101,6 +1131,7 @@ impl Sim {
             .filter(move |other| !picked.contains(other))
     }
 
+    /// Whether `set` moved by `at` stays on the grid and clear of everything but `picked`.
     pub fn fits(&self, set: &Sim, at: Hex, picked: &[Id]) -> bool {
         set.ids()
             .all(|id| set.stands(id).all(|cell| cell.checked_add(at).is_some()))
@@ -1113,6 +1144,7 @@ impl Sim {
             && self.blocked(set, at, picked).next().is_none()
     }
 
+    /// This simulation after `ticks` more steps.
     pub fn replay(&self, ticks: u64) -> Sim {
         self.replayed(ticks).0
     }
@@ -1126,6 +1158,7 @@ impl Sim {
         (sim, events)
     }
 
+    /// Runs one tick and reports what happened, in order.
     pub fn step(&mut self) -> TickEvents {
         for arm in &mut self.arms {
             arm.energy = arm.energy.decayed();
@@ -1539,6 +1572,7 @@ impl Sim {
         Ok(())
     }
 
+    /// Everything placed here, tape instructions included.
     pub fn items(&self) -> impl Iterator<Item = Item> {
         let glyphs = self
             .glyphs
@@ -1565,6 +1599,7 @@ impl Sim {
             .chain(atoms)
     }
 
+    /// What placing this costs: its [items](Self::items), and a base atom for each double bond.
     pub fn bill(&self) -> Vec<Item> {
         let double = self
             .bonds
@@ -1574,6 +1609,7 @@ impl Sim {
         self.items().chain(double).collect()
     }
 
+    /// Adds `other` moved by `at` and returns the ids it was given. It must [fit](Self::fits).
     pub fn place(&mut self, other: &Sim, at: Hex) -> Vec<Id> {
         let mut placed: Vec<_> = (self.arms.len()..self.arms.len() + other.arms.len())
             .map(Id::Arm)
@@ -1617,6 +1653,7 @@ impl Sim {
     }
 }
 
+/// Puts `x` in the first empty slot, or a new one, and returns its index.
 pub fn seat<T>(slots: &mut Vec<Option<T>>, x: T) -> usize {
     match slots.iter().position(Option::is_none) {
         Some(free) => {
