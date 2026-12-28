@@ -7,6 +7,7 @@ import {extname, join} from 'node:path';
 const MARKS = [30, 60];
 const WINDOW = 30;
 const END = MARKS.at(-1) + WINDOW / 2 + 2;
+const BUDGET = 1000 / 60;
 const SIZE = {width: 1280, height: 720};
 const RENDER_TIMEOUT = Number(readFileSync(new URL('./render-timeout-seconds', import.meta.url), 'utf8'));
 
@@ -92,6 +93,20 @@ function browse(host) {
     return {send, close};
 }
 
+// Runs in the page: a long frame the page spent little of was held up outside it.
+function watch(budget) {
+    const request = requestAnimationFrame.bind(globalThis);
+    let last;
+    globalThis.slowFrames = [];
+    globalThis.requestAnimationFrame = callback => request(now => {
+        const began = performance.now();
+        callback(now);
+        const page = performance.now() - began;
+        if (last && now - last.now > budget) slowFrames.push({at: now / 1000, frame: now - last.now, page: last.page});
+        last = {now, page};
+    });
+}
+
 async function record(url, path) {
     const {send, close} = browse(new URL(url).hostname);
     try {
@@ -99,6 +114,8 @@ async function record(url, path) {
         const {sessionId} = await send('Target.attachToTarget', {targetId, flatten: true});
         const evaluate = async expression => (await send('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true}, sessionId)).result.value;
         await send('Emulation.setDeviceMetricsOverride', {...SIZE, deviceScaleFactor: 1, mobile: false}, sessionId);
+        await send('Page.enable', {}, sessionId);
+        await send('Page.addScriptToEvaluateOnNewDocument', {source: `(${watch})(${BUDGET})`}, sessionId);
         await send('Page.navigate', {url: `${url}#bench`}, sessionId);
         const chunks = `(async () => {
             const url = performance.getEntriesByType('resource').map(entry => entry.name).find(name => name.endsWith('/web/record.js'));
@@ -124,6 +141,7 @@ async function record(url, path) {
             await press('m', 'KeyM', 77);
         }
         await sleep(END - now);
+        const slow = await evaluate('globalThis.slowFrames');
         if (kept) {
             const {data} = await send('Page.captureScreenshot', {format: 'png'}, sessionId);
             writeFileSync(join(scratch, 'web.png'), Buffer.from(data, 'base64'));
@@ -134,6 +152,7 @@ async function record(url, path) {
         if (sessions.size !== 1) throw new Error(`expected one recorded session, found ${sessions.size}`);
         saved.sort((a, b) => a.start - b.start);
         writeFileSync(path, JSON.stringify({build: saved[0].build, seed: saved[0].seed, inputs: saved.flatMap(chunk => chunk.inputs)}));
+        return slow;
     } finally {
         await close();
         rmSync(join(scratch, 'profile'), {recursive: true, force: true});
@@ -165,12 +184,18 @@ try {
         url = `http://127.0.0.1:${server.address().port}/`;
     }
     const webRecord = join(scratch, 'web.json');
+    let slow;
     try {
-        await record(url, webRecord);
+        slow = await record(url, webRecord);
     } finally {
         server?.close();
     }
     const web = await passes('web', webRecord);
+    if (!web) {
+        for (const {at, frame, page} of slow) {
+            console.log(`web page time ${at.toFixed(2)} s: ${frame.toFixed(1)} ms frame, ${page.toFixed(1)} ms of it in the page`);
+        }
+    }
     process.exitCode = native && web ? 0 : 1;
 } finally {
     if (!kept) rmSync(scratch, {recursive: true, force: true});
