@@ -45,7 +45,7 @@ struct Manifest {
 fn manifest() -> &'static Manifest {
     static RIGS: OnceLock<Manifest> = OnceLock::new();
     RIGS.get_or_init(|| {
-        toml::from_str(include_str!("../art/machines/manifest.toml"))
+        toml::from_str(include_str!("../../art/machines/manifest.toml"))
             .unwrap_or_else(|error| panic!("art/machines/manifest.toml: {error}"))
     })
 }

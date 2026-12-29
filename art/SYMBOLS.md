@@ -28,7 +28,7 @@ The thirteen semantic marks are:
 - Shift Z, move upper-left: a straight upper-left arrow.
 - Shift Q, move upper-right: a straight upper-right arrow.
 
-The six straight arrows show directions with the arm pointing right (turn zero). Movement is relative to the arm: turning it turns those directions while the token stays the same. The generated letter keeps shortcuts readable while the mark makes repeated letters semantically distinct. The gates in [src/look.rs](../src/look.rs) sample the actual 26 px render: every tile must retain the common palette, the two prescribed corner radii, visible letter and mark regions, and pairwise distinction.
+The six straight arrows show directions with the arm pointing right (turn zero). Movement is relative to the arm: turning it turns those directions while the token stays the same. The generated letter keeps shortcuts readable while the mark makes repeated letters semantically distinct. The gates in [visual/src/look.rs](../visual/src/look.rs) sample the actual 26 px render: every tile must retain the common palette, the two prescribed corner radii, visible letter and mark regions, and pairwise distinction.
 
 Directive: “Movement is relative to the arm”.
 
@@ -44,7 +44,7 @@ Counts are exponential: one full pip stands for one item, two for two, three for
 
 Directive: “Counts are exponential: one full pip stands for one item, two for two, three for four, and each further pip doubles the count”; “the inventory level at which production stops”; “Counts can exceed that cap after returns”.
 
-[The inventory renderer](../src/main.rs) defines ring spacing, stroke widths and fractional arcs.
+[The inventory renderer](../ui/src/lib.rs) defines ring spacing, stroke widths and fractional arcs.
 
 `../proofs/concentric-rings-113.png` compares the former marks with the shipped rings at native size on the same cards, including 1, 2½, 3¾ and the cap.
 

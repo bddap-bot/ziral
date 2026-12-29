@@ -175,7 +175,7 @@
     },
     {
       "paths": [
-        "src/*.wgsl"
+        "world/src/*.wgsl"
       ],
       "tests": [
         "nix-shell --run 'shellcheck art/machines/proof.sh && art/machines/proof.sh'",
@@ -205,6 +205,9 @@
         "Cargo.toml",
         "editor/Cargo.toml",
         "sim/Cargo.toml",
+        "visual/Cargo.toml",
+        "world/Cargo.toml",
+        "ui/Cargo.toml",
         "Cargo.lock",
         ".cargo/config.toml"
       ],

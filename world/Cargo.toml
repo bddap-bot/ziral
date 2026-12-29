@@ -1,0 +1,17 @@
+[package]
+name = "ziral-world"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bevy.workspace = true
+ziral-editor = { path = "../editor" }
+ziral-sim = { path = "../sim" }
+ziral-visual = { path = "../visual" }
+serde.workspace = true
+toml = "0.9"

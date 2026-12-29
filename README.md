@@ -4,9 +4,9 @@ A Bevy game. Design in progress: see DESIGN.md.
 
 Toy 1 runs at https://bddap-bot.github.io/ziral/ and natively with `nix-shell --run 'cargo run'`.
 
-The game has three crates. `sim` owns the deterministic simulation and compound forms. `editor` turns gestures into replayable inputs and manages selection, dragging, tapes, portals and cards. The root crate draws, plays sound and stores saves. Run `nix-shell --run 'cargo test -p ziral-sim -p ziral-editor'` to test the first two without building the renderer. For pointer changes alone use `nix-shell --run 'cargo test -p ziral-editor gesture::'`.
+`sim` owns the deterministic simulation and compound forms. `editor` turns gestures into replayable inputs and manages selection, dragging, tapes, portals and cards. `visual` supplies images and coordinates to `ui` and `world`, which compile independently. The root crate wires them together, plays sound and stores saves. Run `nix-shell --run 'cargo test -p ziral-sim -p ziral-editor'` to test the first two without building the renderer. For pointer changes alone use `nix-shell --run 'cargo test -p ziral-editor gesture::'`.
 
-Run `nix-shell --run 'cargo run'` and leave the window open. Native debug play checks the two shaders in `src`, the PNGs used by the game and `src/zoom.txt` every 100 ms. Set a positive multiplier in the zoom file to set the current and starting magnification. Rust changes still require a restart. Release builds, the browser and scripted shots use the embedded assets.
+Run `nix-shell --run 'cargo run'` and leave the window open. Native debug play checks the two shaders in `world/src`, the PNGs used by the game and `src/zoom.txt` every 100 ms. Set a positive multiplier in the zoom file to set the current and starting magnification. Rust changes still require a restart. Release builds, the browser and scripted shots use the embedded assets.
 
 Run `nix-shell --run ./web/build.sh` to refresh `web/dist`. The build regenerates the browser bindings and keeps the two most recently used optimized game modules in the Cargo target directory. A page edit can reuse a matching module. Changes to the module, optimizer or build script require optimization again.
 

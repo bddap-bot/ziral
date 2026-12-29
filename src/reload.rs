@@ -2,6 +2,8 @@
 use super::*;
 use bevy::render::render_resource::TextureUsages;
 use bevy::time::common_conditions::on_real_timer;
+use bevy::{shader::ShaderRef, sprite_render::Material2d};
+use look::{Finish, Skin};
 use std::{
     fs,
     path::PathBuf,
@@ -55,8 +57,8 @@ struct Sources {
 pub(super) fn plugin(app: &mut App) {
     app.insert_resource(Sources {
         shaders: [
-            (File::new("src/lit.wgsl"), Lit::fragment_shader()),
-            (File::new("src/clip.wgsl"), Clip::fragment_shader()),
+            (File::new("world/src/lit.wgsl"), Lit::fragment_shader()),
+            (File::new("world/src/clip.wgsl"), Clip::fragment_shader()),
         ],
         zoom: File::new("src/zoom.txt"),
         grout: texture(look::GROUT),
@@ -116,17 +118,7 @@ fn reload_textures(
                     look::GROUT.decode_png(&fs::read(&template.path).unwrap())
                 })
             });
-            // The materials bind a GPU texture view, which a new upload replaces.
-            let (_, handle, pair) = kiln.fired(*skin);
-            images.insert(handle.id(), image).unwrap();
-            for material in pair {
-                materials.get_mut(material).unwrap().texture = Some(handle.clone());
-            }
-            if let Some((_, levels)) = kiln.lit.iter().find(|(s, _)| s == skin) {
-                for material in levels {
-                    lits.get_mut(material).unwrap().albedo = handle.clone();
-                }
-            }
+            kiln.replace(*skin, image, &mut images, &mut materials, &mut lits);
         }
     }
 }
@@ -145,6 +137,7 @@ fn replacement<'a>(file: &File, skin: Skin, grout: impl FnOnce() -> &'a Image) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ziral_editor::geometry::HEX;
 
     #[test]
     fn a_replacement_uploads_the_same_mips_as_startup() {

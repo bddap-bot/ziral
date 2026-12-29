@@ -5964,7 +5964,6 @@ dependencies = [
  "bevy",
  "image",
  "libc",
- "quick-xml",
  "serde",
  "serde_json",
  "toml",
@@ -5973,6 +5972,9 @@ dependencies = [
  "web-sys",
  "ziral-editor",
  "ziral-sim",
+ "ziral-ui",
+ "ziral-visual",
+ "ziral-world",
 ]
 
 [[package]]
@@ -5993,6 +5995,38 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ziral-ui"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "ziral-editor",
+ "ziral-sim",
+ "ziral-visual",
+]
+
+[[package]]
+name = "ziral-visual"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "quick-xml",
+ "ziral-editor",
+ "ziral-sim",
+]
+
+[[package]]
+name = "ziral-world"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "serde",
+ "toml",
+ "ziral-editor",
+ "ziral-sim",
+ "ziral-visual",
 ]
 
 [[package]]

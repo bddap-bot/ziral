@@ -110,7 +110,7 @@ pub enum Finish {
 #[derive(Clone, Copy)]
 pub struct Skin {
     pub name: &'static str,
-    pub(crate) png: &'static [u8],
+    pub png: &'static [u8],
     pub finish: Finish,
 }
 
@@ -132,7 +132,7 @@ macro_rules! skin {
     ($name:expr) => {
         Skin {
             name: $name,
-            png: include_bytes!(concat!("../art/", $name, ".png")),
+            png: include_bytes!(concat!("../../art/", $name, ".png")),
             finish: Finish::Plain,
         }
     };
@@ -465,8 +465,41 @@ pub fn skins() -> impl Iterator<Item = Skin> {
         .chain(KEYS.into_iter().map(|key| symbol(key.instr)))
         .chain([MANUAL])
 }
+#[cfg(any(test, feature = "testing"))]
+fn pixels(skin: Skin) -> (usize, usize, Vec<u8>) {
+    let image = skin.decode();
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    let data = image.data.expect("a decoded image carries its pixels");
+    assert_eq!(data.len(), w * h * 4, "{skin:?} is not rgba8");
+    (w, h, data)
+}
+
+#[cfg(any(test, feature = "testing"))]
+fn tile_band(skin: Skin, band: RangeInclusive<f32>) -> Vec<[f32; 3]> {
+    let (w, h, data) = pixels(skin);
+    (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .filter(|(x, y)| band.contains(&hex_distance(w, h, *x, *y)))
+        .map(|(x, y)| {
+            let i = (y * w + x) * 4;
+            [0, 1, 2].map(|c| f32::from(data[i + c]) / 255.0)
+        })
+        .collect()
+}
+
+#[cfg(any(test, feature = "testing"))]
+fn mean_color(pixels: &[[f32; 3]]) -> Color {
+    let channel = |c: usize| pixels.iter().map(|pixel| pixel[c]).sum::<f32>() / pixels.len() as f32;
+    Color::srgb(channel(0), channel(1), channel(2))
+}
+
+#[cfg(any(test, feature = "testing"))]
+pub fn grout_color() -> Color {
+    mean_color(&tile_band(GROUT, ring()))
+}
+
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use bevy::color::Luminance;
     use bevy::input::keyboard::KeyCode;
@@ -480,14 +513,6 @@ pub(crate) mod tests {
     const RING_STEPS: usize = 6;
     const SYMBOL_CONTRAST: f32 = 4.5;
     const BOND_CONTRAST: f32 = 3.0;
-
-    fn pixels(skin: Skin) -> (usize, usize, Vec<u8>) {
-        let image = skin.decode();
-        let (w, h) = (image.width() as usize, image.height() as usize);
-        let data = image.data.expect("a decoded image carries its pixels");
-        assert_eq!(data.len(), w * h * 4, "{skin:?} is not rgba8");
-        (w, h, data)
-    }
 
     fn thumbnail(skin: Skin, side: usize) -> Vec<f32> {
         let (w, h, data) = pixels(skin);
@@ -590,39 +615,17 @@ pub(crate) mod tests {
         (pixel, distance)
     }
 
-    fn tile_band(skin: Skin, band: RangeInclusive<f32>) -> Vec<[f32; 3]> {
-        let (w, h, data) = pixels(skin);
-        (0..h)
-            .flat_map(|y| (0..w).map(move |x| (x, y)))
-            .filter(|(x, y)| band.contains(&hex_distance(w, h, *x, *y)))
-            .map(|(x, y)| {
-                let i = (y * w + x) * 4;
-                [0, 1, 2].map(|c| f32::from(data[i + c]) / 255.0)
-            })
-            .collect()
-    }
-
     fn tile_body(skin: Skin) -> Vec<[f32; 3]> {
         tile_band(skin, 0.0..=ring().start() * BODY_OF_FACE)
-    }
-
-    fn mean_color(pixels: &[[f32; 3]]) -> Color {
-        let channel =
-            |c: usize| pixels.iter().map(|pixel| pixel[c]).sum::<f32>() / pixels.len() as f32;
-        Color::srgb(channel(0), channel(1), channel(2))
     }
 
     fn shade(pixels: &[[f32; 3]]) -> f32 {
         pixels.iter().flatten().sum::<f32>() / (3 * pixels.len()) as f32
     }
 
-    pub fn grout_color() -> Color {
-        mean_color(&tile_band(GROUT, ring()))
-    }
-
     #[test]
     fn face_and_stroke_are_the_scaffold_hex_and_its_stroke() {
-        let svg = include_str!("../art/textures/hex-scaffold.svg");
+        let svg = include_str!("../../art/textures/hex-scaffold.svg");
         let after = |key: &str| svg.split(key).nth(1).unwrap();
         let top: f32 = after("M512 ").split(' ').next().unwrap().parse().unwrap();
         let stroke: f32 = after("stroke-width=\"")
@@ -939,7 +942,7 @@ pub(crate) mod tests {
 
     #[test]
     fn every_symbol_letter_matches_its_binding_and_shift_state() {
-        let source = include_str!("../art/symbols/source.svg");
+        let source = include_str!("../../art/symbols/source.svg");
         for key in KEYS {
             let name = symbol(key.instr).name.strip_prefix("symbols/").unwrap();
             let mut reader = quick_xml::Reader::from_str(source);
@@ -999,7 +1002,7 @@ pub(crate) mod tests {
 
     #[test]
     fn every_painted_texture_has_the_prompt_that_painted_it_beside_it() {
-        let art = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("art");
+        let art = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../art");
         let mut painted = vec![("overlay/page", "overlay/page"), (GROUT.name, GROUT.name)];
         painted.extend(AtomKind::ALL.map(|k| atom(k).skin.name).map(|n| (n, n)));
         painted.extend(BondKind::ALL.map(|k| bond(k).skin.name).map(|n| (n, n)));
