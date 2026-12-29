@@ -263,11 +263,7 @@ fn unmix(rgb: [f32; 3], ball: f32) -> [f32; 3] {
     std::array::from_fn(|c| ((rgb[c] - ball * magenta[c]) / (1.0 - ball)).clamp(0.0, 1.0))
 }
 
-fn locate(item: Machine, image: &RgbaImage) -> Result<Option<f32>, String> {
-    let Some(hand) = hand(item) else {
-        return Ok(None);
-    };
-    let frame = Frame::new(item, image.width());
+fn locate(hand: Vec2, frame: Frame, image: &RgbaImage) -> Result<f32, String> {
     let (mut area, mut sum) = (0.0, Vec2::ZERO);
     for (x, y, pixel) in image.enumerate_pixels() {
         let weight = opacity(pixel) * ball(rgb(pixel));
@@ -286,7 +282,7 @@ fn locate(item: Machine, image: &RgbaImage) -> Result<Option<f32>, String> {
     if offset > TOLERANCE {
         return Err(format!("the ball is {offset:.3} hex off its tile centre"));
     }
-    Ok(Some(offset))
+    Ok(offset)
 }
 
 // fire() averages colour regardless of alpha when it builds mips, so a clear texel must carry
@@ -374,8 +370,9 @@ fn finish(item: Machine, raw: &RgbaImage) -> Result<Sprite, String> {
     } else {
         resize(raw, side)
     };
-    let offset = locate(item, &image)?;
     let frame = Frame::new(item, side);
+    let hand = hand(item);
+    let offset = hand.map(|at| locate(at, frame, &image)).transpose()?;
     let shape = Footprint::of(item);
     let (mut covered, mut filled, mut outside, mut spilled) = (0.0, 0.0, 0.0, 0.0);
     let (mut lip, mut lined) = (0.0, 0.0);
@@ -389,8 +386,8 @@ fn finish(item: Machine, raw: &RgbaImage) -> Result<Sprite, String> {
         let core = hole - OPENING.fringe;
         let open = core > 0.0;
         let inside = frame.cover(depth) * (1.0 - frame.cover(core + 0.5 * frame.side / frame.px));
-        let held = match (offset, hand(item)) {
-            (Some(_), Some(hand)) => ball(rgb).max(frame.cover(
+        let held = match hand {
+            Some(hand) => ball(rgb).max(frame.cover(
                 ATOM_RADIUS + FRINGE * frame.side / frame.px - frame.world(x, y).distance(hand),
             )),
             _ => 0.0,
@@ -588,6 +585,33 @@ fn save(image: &RgbaImage, path: &Path) -> Result<(), String> {
     std::fs::rename(&part, path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+// Keep the report in request order even when larger sprites finish last.
+fn batch<T: Send>(items: &[Machine], process: impl Fn(Machine) -> T + Sync) -> Vec<T> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let mut rows = std::thread::scope(|scope| {
+        let workers = (0..WORKERS.min(items.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut rows = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&item) = items.get(i) else { break };
+                        rows.push((i, process(item)));
+                    }
+                    rows
+                })
+            })
+            .collect::<Vec<_>>();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a paint worker panicked"))
+            .collect::<Vec<_>>()
+    });
+    rows.sort_unstable_by_key(|(i, _)| *i);
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let (chosen, names) = match args.as_slice() {
@@ -609,67 +633,45 @@ fn main() {
     let scratch = root.join(".paint");
     std::fs::create_dir_all(&scratch).expect(".paint is writable");
     let manifest = manifest();
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let mut rows: Vec<(usize, String)> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..WORKERS)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut rows = Vec::new();
-                    while let Some(&item) =
-                        items.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
-                    {
-                        let name = look::name(item);
-                        let generator = generator(chosen, &root, item);
-                        let words = caption(&manifest, item).split_whitespace().count();
-                        let (cost, painted) =
-                            paint(
-                                item,
-                                generator,
-                                &prompt(&manifest, item),
-                                reference(&manifest, &root, item),
-                                &scratch,
-                            );
-                        let path = sprite(&root, item);
-                        let row = match painted.and_then(|painted| {
-                            save(&painted.sprite.image, &path).map(|()| painted)
-                        }) {
-                            Ok(painted) => {
-                                format!(
-                                    "{name}\t{generator}\t{}\t{cost:.4}\t{}x{}\t{}\t{:.3}\t{:.3}\t{}\t{words}\n",
-                                    painted.attempts,
-                                    painted.raw.0,
-                                    painted.raw.1,
-                                    side(item),
-                                    painted.sprite.fill,
-                                    painted.sprite.spill,
-                                    painted
-                                        .sprite
-                                        .offset
-                                        .map_or(String::new(), |offset| format!("{offset:.3}")),
-                                )
-                            }
-                            Err(error) => {
-                                eprintln!("{error}");
-                                format!("{name}\t{generator}\tfailed\t{cost:.4}\t\t\t\t\t\t{words}\n")
-                            }
-                        };
-                        rows.push((items.iter().position(|i| *i == item).unwrap_or(0), row));
-                    }
-                    rows
-                })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .flat_map(|worker| worker.join().expect("a paint worker panicked"))
-            .collect()
+    let rows = batch(&items, |item| {
+        let name = look::name(item);
+        let generator = generator(chosen, &root, item);
+        let words = caption(&manifest, item).split_whitespace().count();
+        let (cost, painted) = paint(
+            item,
+            generator,
+            &prompt(&manifest, item),
+            reference(&manifest, &root, item),
+            &scratch,
+        );
+        let path = sprite(&root, item);
+        match painted.and_then(|painted| save(&painted.sprite.image, &path).map(|()| painted)) {
+            Ok(painted) => {
+                format!(
+                    "{name}\t{generator}\t{}\t{cost:.4}\t{}x{}\t{}\t{:.3}\t{:.3}\t{}\t{words}\n",
+                    painted.attempts,
+                    painted.raw.0,
+                    painted.raw.1,
+                    side(item),
+                    painted.sprite.fill,
+                    painted.sprite.spill,
+                    painted
+                        .sprite
+                        .offset
+                        .map_or(String::new(), |offset| format!("{offset:.3}")),
+                )
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                format!("{name}\t{generator}\tfailed\t{cost:.4}\t\t\t\t\t\t{words}\n")
+            }
+        }
     });
-    rows.sort();
     let table = rows.into_iter().fold(
         String::from(
             "machine\tgenerator\tattempts\tcost_usd\treturn\tside\tfill\tspill\tball_offset_hex\tcaption_words\n",
         ),
-        |table, (_, row)| table + &row,
+        |table, row| table + &row,
     );
     print!("{table}");
     std::fs::write(scratch.join("table.tsv"), &table).expect(".paint is writable");
@@ -747,7 +749,7 @@ mod tests {
     fn the_layout_plug_paints_every_machine_through_the_whole_pipeline() {
         let manifest = manifest();
         let dir = scratch("layout");
-        for item in Machine::ALL {
+        let names = batch(&Machine::ALL, |item| {
             let (cost, painted) = paint(
                 item,
                 "art/paint/layout.sh",
@@ -762,7 +764,9 @@ mod tests {
             if !matches!(item, Machine::Arm(_) | Machine::Portal) {
                 assert!(painted.sprite.fill > 0.9, "{}", look::name(item));
             }
-        }
+            look::name(item)
+        });
+        assert_eq!(names, Machine::ALL.map(look::name));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
