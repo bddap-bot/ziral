@@ -39,7 +39,10 @@ jobs:
             target/release
             target/wasm32-unknown-unknown/release
             !target/wasm32-unknown-unknown/release/**/*.wasm
-          key: game-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.rust }}-${{ steps.inputs.outputs.vendor }}-${{ hashFiles('.cargo/config.toml', 'Cargo.lock', 'Cargo.toml', '*/Cargo.toml') }}
+          key: game-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.rust }}-${{ steps.inputs.outputs.vendor }}-${{ hashFiles('.cargo/config.toml', 'Cargo.lock', 'Cargo.toml', '*/Cargo.toml', '!records/Cargo.toml') }}
+          # Cargo can reuse unchanged dependencies across manifest revisions.
+          restore-keys: |
+            game-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.rust }}-${{ steps.inputs.outputs.vendor }}-
       # Transport has its own workspace, lockfile and target directory.
       - uses: actions/cache@v4
         with:
