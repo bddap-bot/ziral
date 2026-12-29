@@ -6101,7 +6101,7 @@ mod tests {
                 };
                 use shot::scenes::WindowAct;
                 match action {
-                    WindowAct::Down(key) => w.key(key, false),
+                    WindowAct::Down(key) => w.overworld.key(key, false),
                     WindowAct::PanBoard(delta) => viewport.cam += delta,
                     WindowAct::ZoomBoard(notches) => viewport.scroll(viewport.size / 2.0, notches),
                     WindowAct::Up(_)
