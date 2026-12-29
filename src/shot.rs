@@ -188,6 +188,7 @@ pub(crate) fn headless(app: &mut App, synchronous_pipeline_compilation: bool) {
                 exit_condition: bevy::window::ExitCondition::DontExit,
                 ..default()
             })
+            .disable::<bevy::audio::AudioPlugin>()
             .disable::<bevy::winit::WinitPlugin>(),
     )
     .add_plugins((
