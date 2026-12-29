@@ -36,7 +36,7 @@ if [[ -f "$optimized" ]]; then
 else
   # Deduplicate first so optimization visits each repeated body once.
   wasm-opt "$wasm" --duplicate-function-elimination -o "$wasm"
-  BINARYEN_CORES=6 wasm-opt "$wasm" -O1 --duplicate-function-elimination -o "$wasm"
+  BINARYEN_CORES=6 wasm-opt "$wasm" -O2 --duplicate-function-elimination -o "$wasm"
   staged=$(mktemp "$cache/.optimized.XXXXXXXX")
   trap 'rm -f "$staged"' EXIT
   cp "$wasm" "$staged"
