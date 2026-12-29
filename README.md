@@ -4,9 +4,9 @@ A Bevy game. Design in progress: see DESIGN.md.
 
 Toy 1 runs at https://bddap-bot.github.io/ziral/ and natively with `nix-shell --run 'cargo run'`.
 
-`sim` owns the deterministic simulation and compound forms. `editor` turns gestures into replayable inputs and manages selection, dragging, tapes, portals and cards. `visual` supplies images and coordinates to `ui` and `world`, which compile independently. The root crate wires them together, plays sound and stores saves. Run `nix-shell --run 'cargo test -p ziral-sim -p ziral-editor'` to test the first two without building the renderer. For pointer changes alone use `nix-shell --run 'cargo test -p ziral-editor gesture::'`.
+`sim` owns the deterministic simulation and compound forms. `editor` turns gestures into replayable inputs and manages selection, dragging, tapes, portals and cards. `visual` supplies images and coordinates to `ui` and `world`, which compile independently. The root crate wires them together, plays sound and stores saves. See [headless iteration](AGENTS.md#headless-iteration) for focused tests, stills and recordings.
 
-Run `nix-shell --run 'cargo run'` and leave the window open. Native debug play checks the two shaders in `world/src`, the PNGs used by the game, `src/zoom.txt` and `src/controls.toml` every 100 ms. Set a positive multiplier in the zoom file to set the current and starting magnification. For native debug play only, set `pan_speed` to a positive drag multiplier and `hover_seconds` to the delay before a stationary pointer opens a card. Rust changes still require a restart. Release builds, the browser and scripted shots use the embedded assets.
+Run `nix-shell --run 'cargo run'` and leave the window open. Native debug play checks the two shaders in `world/src`, the PNGs used by the game, `src/zoom.txt` and `src/controls.toml` every 100 ms. Set a positive multiplier in the zoom file to set the current and starting magnification. The controls file sets a positive drag multiplier and the delay before a stationary pointer opens a card. Rust changes still require a restart. Release builds, the browser and scripted shots use the embedded assets.
 
 For local browser edits run `nix-shell --run './web/build.sh --dev'` and serve `web/dev` over HTTP. This skips Binaryen. Use the default build for frame measurements and deployment.
 

@@ -23,6 +23,30 @@ rejects an off-aspect return, one without alpha, a painted surround, or an arm w
 [art/machines/manifest.toml](art/machines/manifest.toml) a declarative picture of a few
 dozen words; machine sprites carry no writing.
 
+## Headless iteration
+
+Enter `nix-shell` once at the root. A fresh `cargo build --locked` took about
+eight minutes cold and one minute with a reused Cargo target. For consecutive
+trusted checkouts set `CARGO_TARGET_DIR` to the same absolute directory before
+entering the shell. Finish using the old checkout before creating the new one.
+Keep separate targets for concurrent work or when switching back to older files.
+
+| Command | Coverage | Approximate time inside the shell |
+| --- | --- | --- |
+| `./agent test editor gesture::` | Build and test pointer input without a renderer | Under a second cached, about 70 s with cold test dependencies |
+| `./agent still micro board.png` | Render the initial scene offscreen | 4 s warm, plus about 21 s to rebuild after an editor change |
+| `./agent clip micro 1 board.mp4` | Record whole seconds at 60 fps, four simulation ticks per second | 8 s warm for one second |
+
+Use new output names and choose scenes from `src/shot/scenes.rs`. For tests,
+choose `sim` for rules, `editor` for input and replay, `game` for integration
+and gallery checks, or `paint` for sprite generation. Omit the filter for all
+tests in that target. Pages builds the browser game. Run the full native suite
+in the [README](README.md) for cross-crate changes.
+
+GPU contention can dominate render times. Check the selected adapter after
+Vulkan loader warnings. Run frame measurements alone with the optimized build.
+Live reload can interrupt a debug frame, and busy systems can underrun audio.
+
 ## Boundaries
 
 Keep this project independent. Reference other projects only as declared, versioned
