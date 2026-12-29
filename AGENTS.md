@@ -12,7 +12,7 @@ covering checks.
 
 Keep Bevy out of `sim`; it is the lockstep simulation. Keep drawing, sound and storage out of `editor`; its tests run without the renderer.
 
-`nix-shell --run 'cargo run --release -- --paint [--generator CMD] [MACHINE...]'`
+`nix-shell --run 'cargo run --release --example paint -- [--generator CMD] [MACHINE...]'`
 regenerates machine sprites. A generator is any command run as `CMD OUT.png SIDE
 LAYOUT.png [SIBLING.png]` with the prompt on stdin; it writes a square image of the layout repainted
 and prints its cost in USD. `art/paint/openrouter.sh MODEL` reaches every OpenRouter

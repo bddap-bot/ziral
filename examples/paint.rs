@@ -1,5 +1,4 @@
-use crate::look::{self, hex_norm};
-use crate::sim::{DIRS, Hex, Machine, ORIGIN};
+//! Offline machine sprite generation and layout checks.
 use bevy::math::Vec2;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ExtendedColorType, ImageEncoder, RgbaImage, imageops};
@@ -10,6 +9,8 @@ use std::ops::Add;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use ziral_editor::geometry::{ATOM_RADIUS, HEX, OPENING, Role, footprint, hex_at, px, quad};
+use ziral_sim::sim::{DIRS, Hex, Machine, ORIGIN};
+use ziral_visual::look::{self, hex_norm};
 
 const PX_PER_HEX: f32 = 256.0;
 const LAYOUT_PX: u32 = 1024;
@@ -587,14 +588,9 @@ fn save(image: &RgbaImage, path: &Path) -> Result<(), String> {
     std::fs::rename(&part, path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-pub fn run(args: &[String]) -> Option<i32> {
-    let [_, flag, rest @ ..] = args else {
-        return None;
-    };
-    if flag != "--paint" {
-        return None;
-    }
-    let (chosen, names) = match rest {
+fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let (chosen, names) = match args.as_slice() {
         [option, generator, names @ ..] if option == "--generator" => {
             (Some(generator.as_str()), names)
         }
@@ -677,13 +673,15 @@ pub fn run(args: &[String]) -> Option<i32> {
     );
     print!("{table}");
     std::fs::write(scratch.join("table.tsv"), &table).expect(".paint is writable");
-    Some(i32::from(table.contains("\tfailed\t")))
+    if table.contains("\tfailed\t") {
+        std::process::exit(1);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::GlyphKind;
+    use ziral_sim::sim::GlyphKind;
 
     fn shipped(item: Machine) -> RgbaImage {
         image::load_from_memory(look::machine(item).skin.png)
@@ -769,7 +767,7 @@ mod tests {
     }
 
     fn arms() -> [Machine; 3] {
-        crate::sim::ArmLength::ALL.map(Machine::Arm)
+        ziral_sim::sim::ArmLength::ALL.map(Machine::Arm)
     }
 
     #[test]

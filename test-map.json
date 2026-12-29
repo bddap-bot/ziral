@@ -46,7 +46,7 @@
       ],
       "tests": [
         "nix-shell --run 'shellcheck art/paint/*.sh art/textures/gen.sh'",
-        "nix-shell --run 'cargo test paint:: -- --test-threads=2'",
+        "nix-shell --run 'cargo test --example paint -- --test-threads=2'",
         "nix-shell --run 'cargo test rendered_gallery_is_deterministic_and_matches_reviewed_hashes -- --test-threads=2'"
       ],
       "why": "every image generator plugs in through one command contract; the layout plug drives the whole machine pipeline offline"
@@ -109,7 +109,7 @@
       ],
       "tests": [
         "nix-shell --run 'shellcheck art/machines/proof.sh'",
-        "nix-shell --run 'cargo test paint:: -- --test-threads=2'",
+        "nix-shell --run 'cargo test --example paint -- --test-threads=2'",
         "nix-shell --run 'cargo test every_machine_sprite -- --test-threads=2'",
         "nix-shell --run 'cargo test rig:: -- --test-threads=2'",
         "nix-shell --run 'cargo test rendered_gallery_is_deterministic_and_matches_reviewed_hashes -- --test-threads=2'"

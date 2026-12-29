@@ -2,8 +2,6 @@
 mod analysis;
 mod bench;
 mod gallery;
-#[cfg(not(target_arch = "wasm32"))]
-mod paint;
 mod persist;
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 mod reload;
@@ -312,10 +310,6 @@ fn main() {
         let replay = session::argument(&mut args);
         (args, replay)
     };
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Some(status) = paint::run(&args) {
-        std::process::exit(status);
-    }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(status) = shot::sound(&args) {
         std::process::exit(status);
