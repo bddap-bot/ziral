@@ -158,6 +158,7 @@ fn replacement<'a>(file: &File, skin: Skin, grout: impl FnOnce() -> &'a Image) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::HoverPause;
     use ziral_editor::geometry::HEX;
 
     #[test]
