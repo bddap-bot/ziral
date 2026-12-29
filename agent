@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  echo "Usage: ./agent test {editor|sim|ui|visual|world|game|paint} [FILTER] | still SCENE OUT.png | clip SCENE SECONDS OUT.mp4" >&2
+  exit 2
+}
+
+case ${1-} in
+  test)
+    (( $# == 2 || $# == 3 )) || usage
+    case $2 in
+      editor|sim|ui|visual|world) cargo test --locked -p "ziral-$2" "${@:3}" ;;
+      game) cargo test --locked --bin ziral "${@:3}" ;;
+      paint) cargo test --locked --example paint "${@:3}" ;;
+      *) usage ;;
+    esac ;;
+  still)
+    (( $# == 3 )) || usage
+    output=$3
+    [[ $output == *.png ]] || usage
+    [[ ! -e $3 ]] || { echo "Output already exists: $3" >&2; exit 1; }
+    cargo run --locked -- --shot "$3" "$2" 0
+    [[ -s $3 ]]
+    ;;
+  clip)
+    [[ $# == 4 && $3 =~ ^[1-9][0-9]*$ && $4 == *.mp4 ]] || usage
+    [[ ! -e $4 ]] || { echo "Output already exists: $4" >&2; exit 1; }
+    frames=$(mktemp -d)
+    trap 'rm -rf "$frames"' EXIT
+    cargo run --locked -- --shot "$frames" "$2" 0 "$((4 * $3))" 250 1
+    [[ $(find "$frames" -name "*.png" | wc -l) == "$((60 * $3))" ]] || { echo "Incomplete capture" >&2; exit 1; }
+    ffmpeg -nostdin -loglevel error -n -framerate 60 -i "$frames/%05d.png" -pix_fmt yuv420p "$4"
+    ;;
+  *) usage ;;
+esac

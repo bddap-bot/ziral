@@ -6,6 +6,17 @@
   "rules": [
     {
       "paths": [
+        "agent",
+        "test-map.json"
+      ],
+      "tests": [
+        "nix-shell --run 'shellcheck agent'",
+        "nix-shell --run 'cargo test rendered_gallery_is_deterministic_and_matches_reviewed_hashes -- --test-threads=2'"
+      ],
+      "why": "the command wrapper runs the existing game and tests, and the map keeps the gallery on every path"
+    },
+    {
+      "paths": [
         "web/render-timeout-seconds"
       ],
       "tests": [
