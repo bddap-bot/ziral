@@ -15,26 +15,37 @@ use ziral_ui::*;
 use ziral_visual::*;
 use ziral_world::*;
 
-use bevy::camera::RenderTarget;
-use bevy::image::Image;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::ui::IsDefaultUiCamera;
 use bevy::window::{CursorLeft, PrimaryWindow};
-use form::{Form, Fragment, recipes};
-use look::Glaze;
-use sim::{
-    Arm, ArmLength, BondKind, DIRS, Glyph, GlyphKind, Hex, Id, Instr, Item, Machine, ORIGIN, Short,
-    Sim, Spin, fixture,
+use form::Fragment;
+use sim::{Arm, ArmLength, DIRS, Glyph, GlyphKind, Hex, Instr, Item, Machine, ORIGIN, Sim};
+use ziral_editor::{
+    card::{ItemTarget, card_item},
+    edit::ClipboardRequest,
+    game::{Crossing, Game, PortalView, World, WorldAccess},
+    geometry::{MICRO_SCALE, Viewport, hex_at, px},
+    gesture::{Gestures, Surface},
+    motion::Frame,
+    save,
 };
-use ziral_editor::card::{ItemTarget, Play, card_item, card_size, palette};
-use ziral_editor::edit::{ClipboardRequest, DRAG_PX, Focus, Refused, fresh};
-use ziral_editor::game::{Crossing, Game, Location, PortalView, World, WorldAccess};
-use ziral_editor::geometry::{ATOM_RADIUS, MICRO_SCALE, Viewport, hex_at, px};
-use ziral_editor::gesture::{Gestures, Surface};
-use ziral_editor::keys::KEYS;
-use ziral_editor::motion::{Frame, TICK_MS};
-use ziral_editor::{edit, save};
+
+#[cfg(not(target_arch = "wasm32"))]
+use {
+    bevy::{camera::RenderTarget, image::Image},
+    form::{Form, recipes},
+    look::Glaze,
+    sim::{BondKind, Id, Short, Spin, fixture},
+    ziral_editor::{
+        card::{Play, card_size, palette},
+        edit::{self, DRAG_PX, Focus, Refused, fresh},
+        game::Location,
+        geometry::ATOM_RADIUS,
+        keys::KEYS,
+        motion::TICK_MS,
+    },
+};
 
 const FOCUS: Hex = Hex::new(0, -1);
 
@@ -216,6 +227,7 @@ fn fragments(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn app(world: World) -> App {
     game_app(Game::from_world(world))
 }
