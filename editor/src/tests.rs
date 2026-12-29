@@ -22,14 +22,14 @@ use ziral_sim::sim::{
 fn portal_click_copies_and_holds_the_canonical_contents_and_placement_pays_the_normal_bill() {
     let mut game = portal_copy_game();
     let baseline = game.portal(0).sim.clone();
-    game.enter(Some(0));
+    game.cross(Crossing::Enter(0));
     game.edit().forward();
     assert_ne!(game.shown(), &baseline);
-    game.enter(None);
+    game.cross(Crossing::Exit);
     let at = game.portal(0).at;
     game.press(px(at), px(at));
     assert!(game.clipboard.is_none());
-    game.release(Some(at));
+    game.edit().release(Some(at));
     let Some(ClipboardRequest::Write(text)) = game.clipboard.take() else {
         panic!("portal click must write its contents")
     };
@@ -49,7 +49,7 @@ fn portal_click_copies_and_holds_the_canonical_contents_and_placement_pays_the_n
         game.overworld.sim.receive(item);
     }
     game.press(px(at), px(at));
-    game.release(Some(at));
+    game.edit().release(Some(at));
     assert!(game.holding());
     game.press(px(ORIGIN), px(ORIGIN));
     assert!(game.refused.is_none());
@@ -67,14 +67,14 @@ fn portal_encounter_palette_matches_receipts_and_board_atoms_and_survives_save()
         game.sim().inventory.count(*item).is_some_and(|n| n > 0)
             || matches!(item, Item::Atom(kind) if game.sim().atoms.iter().flatten().any(|atom| atom.kind == *kind))
     }).collect();
-    game.enter(Some(0));
+    game.cross(Crossing::Enter(0));
     assert_eq!(
         palette()
             .filter(|item| game.view().available(*item))
             .collect::<Vec<_>>(),
         expected
     );
-    game.enter(None);
+    game.cross(Crossing::Exit);
     let received = [
         Machine::Arm(ArmLength::One).into(),
         Item::Token(Instr::Grab),
@@ -91,7 +91,7 @@ fn portal_encounter_palette_matches_receipts_and_board_atoms_and_survives_save()
     game.overworld.sim.consume(&[id]);
     let save = save::encode(&game.state(), "test");
     let mut game = Game::new(save::decode(&save, "test").unwrap());
-    game.enter(Some(0));
+    game.cross(Crossing::Enter(0));
     for item in received.into_iter().chain([Item::Atom(AtomKind::Base)]) {
         assert!(game.view().available(item), "{item:?}");
     }
@@ -110,16 +110,16 @@ fn portal_encounter_amber_unlocks_from_overworld_crafting_only() {
     let mut sim = fixture.sim.clone();
     sim.portals.push(Some(sim::Portal::new(Hex::new(10, 0))));
     let mut game = Game::new(sim);
-    game.enter(Some(0));
+    game.cross(Crossing::Enter(0));
     *game.edit().sim = fixture.sim.clone().replay(fixture.ticks);
     assert!(!game.view().available(amber));
-    game.lift_inventory(amber);
+    game.edit().lift_inventory(amber);
     assert!(!game.holding());
     for _ in 0..fixture.ticks {
         game.overworld.sim.step();
     }
     assert!(game.view().available(amber));
-    game.lift_inventory(amber);
+    game.edit().lift_inventory(amber);
     assert!(game.holding());
 }
 
@@ -137,25 +137,25 @@ fn portal_encounter_edits_are_free_and_locked_pastes_and_tokens_are_refused() {
     let mut game = Game::new(sim);
     let inventory = serde_json::to_vec(&game.overworld.sim.inventory).unwrap();
     let encountered = game.overworld.sim.encountered.clone();
-    game.enter(Some(0));
+    game.cross(Crossing::Enter(0));
     for i in 0..3 {
-        game.lift_inventory(arm);
-        game.release(Some(Hex::new(i * 3, 0)));
-        game.lift_inventory(base);
-        game.release(Some(Hex::new(i * 3 + 1, 0)));
+        game.edit().lift_inventory(arm);
+        game.edit().release(Some(Hex::new(i * 3, 0)));
+        game.edit().lift_inventory(base);
+        game.edit().release(Some(Hex::new(i * 3 + 1, 0)));
     }
     assert_eq!(game.sim().arms.len(), 3);
     assert_eq!(game.sim().atoms.iter().flatten().count(), 3);
-    game.focus_tape(0);
+    game.edit().focus_tape(0);
     game.key(KeyCode::KeyF, false);
     game.key(KeyCode::KeyF, false);
     assert_eq!(game.sim().arms[0].tape, [Instr::Grab, Instr::Grab]);
     game.key(KeyCode::KeyR, false);
     assert_eq!(game.sim().arms[0].tape.len(), 2);
     game.key(KeyCode::Backspace, false);
-    game.lift(fresh(Item::Atom(AtomKind::Amber)));
+    game.edit().lift(fresh(Item::Atom(AtomKind::Amber)));
     assert!(!game.holding());
-    game.delete(&[Id::Arm(1)]);
+    game.edit().delete(&[Id::Arm(1)]);
     assert_eq!(game.sim().arms.len(), 2);
     assert_eq!(game.sim().inventory, sim::Inventory::EMPTY);
     assert_eq!(
@@ -171,7 +171,7 @@ fn portal_encounter_free_bonds_require_only_the_fragment_kinds() {
     sim.portals.push(Some(sim::Portal::new(ORIGIN)));
     sim.receive(Item::Atom(AtomKind::Amber));
     let mut game = Game::new(sim);
-    game.enter(Some(0));
+    game.cross(Crossing::Enter(0));
     let mut set = Sim::empty();
     let a = set.spawn(Atom {
         kind: AtomKind::Amber,
@@ -186,8 +186,8 @@ fn portal_encounter_free_bonds_require_only_the_fragment_kinds() {
         b,
         kind: BondKind::Double,
     });
-    game.lift(set);
-    game.release(Some(ORIGIN));
+    game.edit().lift(set);
+    game.edit().release(Some(ORIGIN));
     assert_eq!(game.sim().atoms.iter().flatten().count(), 2);
     assert_eq!(game.sim().bonds[0].kind, BondKind::Double);
     assert_eq!(game.sim().inventory, sim::Inventory::EMPTY);
@@ -233,9 +233,9 @@ fn portal_placement_move_save_and_entry_preserve_its_interior() {
     let item = Item::Machine(Machine::Portal);
     let mut game = Game::new(Sim::empty());
     game.edit().sim.receive(item);
-    game.lift_inventory(item);
+    game.edit().lift_inventory(item);
     let at = Hex::new(4, 2);
-    game.release(Some(at));
+    game.edit().release(Some(at));
     assert_eq!(game.sim().inventory.count(item), Some(0));
     assert_eq!(game.sim().portals[0].as_ref().unwrap().at, at);
     let atom = sim::Atom {
@@ -250,15 +250,15 @@ fn portal_placement_move_save_and_entry_preserve_its_interior() {
     game.prev = game.sim().clone();
     game.press(Vec2::ZERO, px(at));
     Input::Drag.apply(&mut game);
-    game.release(Some(ORIGIN));
+    game.edit().release(Some(ORIGIN));
     assert_eq!(game.sim().portals[0].as_ref().unwrap().at, ORIGIN);
     let save = save::encode(&game.state(), "test");
     let mut restored = Game::new(save::decode(&save, "test").unwrap());
-    assert!(restored.enter(Some(0)));
+    assert!(restored.cross(Crossing::Enter(0)));
     assert_eq!(restored.sim().atoms, [Some(atom)]);
-    restored.lift_inventory(item);
+    restored.edit().lift_inventory(item);
     assert!(!restored.holding(), "interiors cannot contain portals");
-    restored.lift(fresh(item));
+    restored.edit().lift(fresh(item));
     assert!(!restored.holding(), "pasting cannot nest a portal");
 }
 
@@ -269,9 +269,9 @@ fn placed_portals_focus_and_delete_through_the_shared_grammar() {
             let item = Item::Machine(Machine::Portal);
             let mut game = Game::new(Sim::empty());
             game.edit().sim.receive(item);
-            game.lift_inventory(item);
+            game.edit().lift_inventory(item);
             let at = Hex::new(4, 2);
-            game.release(Some(at));
+            game.edit().release(Some(at));
             if populated {
                 game.overworld.sim.portals[0].as_mut().unwrap().sim =
                     fixture(Machine::Arm(ArmLength::One)).sim;
@@ -283,7 +283,7 @@ fn placed_portals_focus_and_delete_through_the_shared_grammar() {
                 Input::Drag.apply(&mut game);
             }
             game.key(KeyCode::KeyZ, false);
-            game.release(Some(at));
+            game.edit().release(Some(at));
             assert!(game.sim().portals[0].is_none());
             assert!(game.focus.is_none());
             assert_eq!(game.sim().inventory.count(item), Some(1));
@@ -296,15 +296,15 @@ fn portal_deletion_retires_interior_cards() {
     let mut sim = Sim::empty();
     sim.portals.push(Some(sim::Portal::new(ORIGIN)));
     let mut game = Game::new(sim);
-    game.enter(Some(0));
+    game.cross(Crossing::Enter(0));
     game.pin_world(Machine::Arm(ArmLength::One).into(), Vec2::ZERO);
-    game.enter(None);
+    game.cross(Crossing::Exit);
     game.press(Vec2::ZERO, Vec2::ZERO);
     game.key(KeyCode::KeyZ, false);
     assert!(game.overworld.sim.portals[0].is_none());
-    game.lift_inventory(Machine::Portal.into());
-    game.release(Some(ORIGIN));
-    game.enter(Some(0));
+    game.edit().lift_inventory(Machine::Portal.into());
+    game.edit().release(Some(ORIGIN));
+    game.cross(Crossing::Enter(0));
     assert!(game.pinned.is_empty(), "a new portal has no old cards");
 }
 
@@ -315,41 +315,41 @@ fn portal_focus_keeps_the_overworld_running_and_its_time_keys_unbound() {
     for key in [KeyCode::Space, KeyCode::KeyG, KeyCode::KeyS] {
         game.key(key, false);
         assert!(game.running);
-        assert_eq!(game.ghosts(), 0);
+        assert_eq!(game.view().ghosts(), 0);
         assert_eq!(game.overworld.sim, before);
     }
-    assert!(game.enter(Some(0)));
+    assert!(game.cross(Crossing::Enter(0)));
     let baseline = game.sim().clone();
     game.advance(0.4);
     assert_eq!(game.overworld.sim, before.replay(1));
     assert_eq!(game.sim(), &baseline);
     game.key(KeyCode::KeyG, false);
-    assert_eq!(game.ghosts(), 1);
+    assert_eq!(game.view().ghosts(), 1);
     assert!(game.score.is_some());
     game.key(KeyCode::Space, false);
     game.advance(0.4);
-    assert_eq!(game.ghosts(), 2);
+    assert_eq!(game.view().ghosts(), 2);
     assert_eq!(game.sim(), &baseline);
     game.key(KeyCode::Space, false);
     game.key(KeyCode::KeyS, false);
-    assert_eq!(game.ghosts(), 1);
+    assert_eq!(game.view().ghosts(), 1);
     assert_eq!(game.overworld.sim, before.replay(2));
 }
 
 #[test]
 fn portal_tape_edits_replay_the_interior_baseline() {
     let mut game = Game::new(sim::start());
-    game.enter(Some(0));
+    game.cross(Crossing::Enter(0));
     game.key(KeyCode::KeyG, false);
     game.key(KeyCode::KeyG, false);
-    game.focus_tape(0);
+    game.edit().focus_tape(0);
     game.key(KeyCode::End, false);
     game.key(KeyCode::KeyZ, false);
     assert_eq!(
         game.sim().arms[0].tape,
         vec![Instr::Grab, Instr::Rot(Spin::Cw)]
     );
-    assert_eq!(game.ghosts(), 2);
+    assert_eq!(game.view().ghosts(), 2);
     assert_eq!(game.shown(), &game.sim().replay(2));
     assert_eq!(game.sim().tick, 0);
     let mut outside = sim::start();
@@ -359,12 +359,12 @@ fn portal_tape_edits_replay_the_interior_baseline() {
     let restored = Game::new(save::decode(&save::encode(&saved, "test"), "test").unwrap());
     assert_eq!(restored.portal(0).sim, *game.sim());
     game.pin_world(Machine::Arm(ArmLength::One).into(), Vec2::ZERO);
-    game.enter(None);
+    game.cross(Crossing::Exit);
     assert_eq!(game.overworld.prev.portals, game.overworld.sim.portals);
     assert!(game.pinned.is_empty());
-    game.enter(Some(0));
+    game.cross(Crossing::Enter(0));
     assert_eq!(game.pinned.len(), 1);
-    assert_eq!(game.ghosts(), 0);
+    assert_eq!(game.view().ghosts(), 0);
     assert_eq!(game.sim().arms[0].tape.len(), 2);
 }
 
@@ -382,7 +382,7 @@ fn portal_tile_blocks_placement_and_movement_only_in_its_world() {
     game.advance(0.4);
     assert_eq!(game.sim().arms[0].pivot, sim::START_PORTAL.sub(DIRS[0]));
     assert_eq!(game.sim().arms[0].stall, Some(Stall::Illegal));
-    game.enter(Some(0));
+    game.cross(Crossing::Enter(0));
     assert!(game.sim().fits(&arm, sim::START_PORTAL, &[]));
 }
 
@@ -435,7 +435,10 @@ fn portal_crossing_preserves_screen_positions_and_uses_uncapped_baseline_extent(
             size: Vec2::new(1280.0, 720.0),
             scale: PortalView::hop() / 720.0 * 0.9999,
         };
-        assert_eq!(game.crossing(&viewport, viewport.cam), Some(Some(0)));
+        assert_eq!(
+            game.crossing(&viewport, viewport.cam),
+            Some(Crossing::Enter(0))
+        );
         let before = viewport.clone();
         let points = [
             fit.center,
@@ -443,7 +446,7 @@ fn portal_crossing_preserves_screen_positions_and_uses_uncapped_baseline_extent(
             px(portal.sim.arms[0].hand()),
         ];
         let screens = points.map(|p| before.screen(aperture + (p - fit.center) * fit.scale()));
-        game.enter(Some(0));
+        game.cross(Crossing::Enter(0));
         game.reframe(&mut viewport);
         for (point, screen) in points.into_iter().zip(screens) {
             assert!(viewport.screen(point).distance(screen) < 0.1);
@@ -452,9 +455,9 @@ fn portal_crossing_preserves_screen_positions_and_uses_uncapped_baseline_extent(
         assert_eq!(PortalView::of(game.sim()).side, fit.side);
         assert_eq!(game.crossing(&viewport, viewport.cam), None);
         viewport.scale *= 1.0002;
-        assert_eq!(game.crossing(&viewport, viewport.cam), Some(None));
+        assert_eq!(game.crossing(&viewport, viewport.cam), Some(Crossing::Exit));
         viewport.scale /= 1.0002;
-        game.enter(None);
+        game.cross(Crossing::Exit);
         game.reframe(&mut viewport);
         assert!(viewport.cam.distance(before.cam) < 0.1);
         assert_eq!(viewport.scale, PortalView::hop() / 720.0);
@@ -473,7 +476,7 @@ fn a_wheel_step_hops_into_the_portal_six_notches_wider_than_its_tile() {
     assert_eq!(game.zoom(&mut viewport, size / 2.0, 0.5, true), None);
     assert_eq!(
         game.zoom(&mut viewport, size / 2.0, 1.0, true),
-        Some(Some(0))
+        Some(Crossing::Enter(0))
     );
 }
 
@@ -494,9 +497,9 @@ fn a_wheel_step_past_the_hop_is_refused_unless_it_crosses_the_portal_under_the_p
     }
     assert_eq!(
         game.zoom(&mut viewport, near.screen(portal), 1.0, true),
-        Some(Some(0))
+        Some(Crossing::Enter(0))
     );
-    game.enter(Some(0));
+    game.cross(Crossing::Enter(0));
     game.reframe(&mut viewport);
     let mut steps = 0;
     loop {
@@ -524,7 +527,7 @@ fn a_wheel_step_outward_is_never_refused_and_crosses_only_its_own_way() {
     let before = viewport.span();
     assert_eq!(game.zoom(&mut viewport, size / 2.0, -1.0, true), None);
     assert!(viewport.span() > before);
-    game.enter(Some(0));
+    game.cross(Crossing::Enter(0));
     viewport.scale =
         PortalView::hop() * 2.0 / PortalView::of(game.sim()).scale() / size.min_element();
     let before = viewport.span();
@@ -542,7 +545,7 @@ fn a_restore_from_inside_lands_the_overworld_no_closer_than_the_hop_view() {
         size,
         scale: floor * 1.5,
     };
-    game.enter(Some(0));
+    game.cross(Crossing::Enter(0));
     game.reframe(&mut viewport);
     viewport.scale = floor * 1.01;
     game.restore(game.state());
@@ -554,21 +557,21 @@ fn a_restore_from_inside_lands_the_overworld_no_closer_than_the_hop_view() {
 #[test]
 fn portal_crossing_sound_fires_once_per_direction_during_a_bounce() {
     let mut game = Game::new(sim::start());
-    assert!(game.enter(Some(0)));
-    assert_eq!(game.cue.take(), Some(true));
-    assert!(game.enter(None));
-    assert_eq!(game.cue.take(), Some(false));
+    assert!(game.cross(Crossing::Enter(0)));
+    assert_eq!(game.cue.take(), Some(Crossing::Enter(0)));
+    assert!(game.cross(Crossing::Exit));
+    assert_eq!(game.cue.take(), Some(Crossing::Exit));
     for _ in 0..3 {
-        game.enter(Some(0));
+        game.cross(Crossing::Enter(0));
         assert_eq!(game.cue.take(), None);
-        game.enter(None);
+        game.cross(Crossing::Exit);
         assert_eq!(game.cue.take(), None);
     }
     game.advance(0.25);
-    game.enter(Some(0));
-    assert_eq!(game.cue.take(), Some(true));
-    game.enter(None);
-    assert_eq!(game.cue.take(), Some(false));
+    game.cross(Crossing::Enter(0));
+    assert_eq!(game.cue.take(), Some(Crossing::Enter(0)));
+    game.cross(Crossing::Exit);
+    assert_eq!(game.cue.take(), Some(Crossing::Exit));
 }
 
 #[test]
@@ -600,7 +603,7 @@ fn a_pick_carrying_a_portal_with_the_upgrade_compound_onto_a_source_pops_back_wh
     w.pick(vec![Id::Portal(0), Id::Atom(atom)]);
     let cell = w.sim.atoms[atom].unwrap().pos;
     lift_at(&mut w, cell);
-    w.release(Some(ORIGIN));
+    w.edit().release(Some(ORIGIN));
     assert_eq!(w.sim, before);
 }
 
@@ -624,8 +627,8 @@ fn every_upgrade_grab_point_rolls_back_sparse_ids_and_unrelated_bonds_exactly() 
                 let before = serde_json::to_vec(&w.sim).unwrap();
                 let at = home.add(form::source_upgrade().atoms()[grab].0);
                 lift_at(&mut w, at);
-                w.key(KeyCode::KeyD, false);
-                w.release(Some(target));
+                w.edit().key(KeyCode::KeyD, false);
+                w.edit().release(Some(target));
                 assert_eq!(serde_json::to_vec(&w.sim).unwrap(), before);
                 assert!(w.score.is_none());
             }
@@ -656,8 +659,8 @@ fn pasted_source_upgrades_pay_inventory_only_after_growth_can_succeed() {
                 }
             }
             let before = w.sim.clone();
-            assert!(w.paste_text(&recipe.to_string()));
-            w.release(Some(ORIGIN));
+            assert!(w.edit().paste_text(&recipe.to_string()));
+            w.edit().release(Some(ORIGIN));
             if stocked == 2 && !blocked {
                 assert_eq!(w.sim.glyphs[0].unwrap().kind, GlyphKind::SourceTwo);
                 assert_eq!(w.sim.inventory, sim::Inventory::EMPTY);
@@ -679,7 +682,7 @@ fn a_wrong_compound_dropped_on_the_source_stays_a_compound() {
     w.sim.place(&wrong, home);
     let first = home.add(wrong.atoms[0].unwrap().pos);
     lift_at(&mut w, first);
-    w.release(Some(ORIGIN));
+    w.edit().release(Some(ORIGIN));
     assert_eq!(w.sim.glyphs[0].unwrap().kind, GlyphKind::Source);
     assert_eq!(w.sim.atoms.iter().flatten().count(), 5);
     assert_eq!(w.sim.bonds.len(), 4);
@@ -733,7 +736,7 @@ fn a_long_arms_body_cells_are_all_hit_targets() {
     let mut sim = Sim::empty();
     sim.arms.push(arm);
     let world = World::new(sim);
-    assert_eq!(world.cells(Id::Arm(0)), expected);
+    assert_eq!(world.view().cells(Id::Arm(0)), expected);
 }
 
 #[test]
@@ -1023,19 +1026,19 @@ fn an_edge_grab_pins_the_whole_pick_through_zoom_motion_and_interrupted_turns() 
                     let pointer = viewport.world(screen + delta);
                     w.pointer = Some(pointer);
                     w.drag(&mut gesture, screen + delta);
-                    let poses = w.facing_poses(TurnTarget::Held, pointer);
+                    let poses = w.view().facing_poses(TurnTarget::Held, pointer);
                     assert_eq!(poses.len(), original.len());
                     for (pose, before) in poses.iter().zip(&original) {
                         assert!(pose.at.distance(before.at + pointer - grab) < 1e-3);
                     }
                 }
                 for key in [KeyCode::KeyD, KeyCode::KeyD, KeyCode::KeyA] {
-                    w.key(key, false);
+                    w.edit().key(key, false);
                     for dt in [0.0, w.period * TURN_MOTION * 0.23] {
-                        w.advance(dt);
+                        w.edit().advance(dt);
                         let pointer = w.pointer.unwrap() + Vec2::new(1.3, -0.7);
                         w.pointer = Some(pointer);
-                        let poses = w.facing_poses(TurnTarget::Held, pointer);
+                        let poses = w.view().facing_poses(TurnTarget::Held, pointer);
                         let angle = poses[0].angle - original[0].angle;
                         for (pose, before) in poses.iter().zip(&original) {
                             let expected =
@@ -1044,17 +1047,22 @@ fn an_edge_grab_pins_the_whole_pick_through_zoom_motion_and_interrupted_turns() 
                         }
                     }
                 }
-                w.advance(w.period);
+                let dt = w.period;
+                w.edit().advance(dt);
                 let pointer = w.pointer.unwrap();
-                let poses = w.facing_poses(TurnTarget::Held, pointer);
+                let poses = w.view().facing_poses(TurnTarget::Held, pointer);
                 for (pose, before) in poses.iter().zip(&original) {
                     let expected =
                         pointer + Vec2::from_angle(spin_angle(Spin::Cw)).rotate(before.at - grab);
                     assert!(pose.at.distance(expected) < 1e-3);
                 }
-                w.key(KeyCode::Escape, false);
-                w.lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
-                assert_eq!(w.facing_poses(TurnTarget::Held, pointer)[0].at, pointer);
+                w.edit().key(KeyCode::Escape, false);
+                w.edit()
+                    .lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
+                assert_eq!(
+                    w.view().facing_poses(TurnTarget::Held, pointer)[0].at,
+                    pointer
+                );
             }
         }
     }
@@ -1099,7 +1107,7 @@ fn the_origin_cell_draws_no_machine_while_its_machine_is_held() {
         panic!("the machine is not held")
     };
     assert_eq!(held_poses(set, pointer).len(), 1);
-    assert!(w.shown().ids().all(|id| w.anchor(id) != ORIGIN));
+    assert!(w.shown().ids().all(|id| w.view().anchor(id) != ORIGIN));
 }
 
 #[test]
@@ -1114,7 +1122,7 @@ fn a_refused_machine_drop_restores_the_world_byte_for_byte() {
     w.pointer = Some(pointer);
     w.drag(&mut gesture, pointer);
     assert_ne!(w.sim, before);
-    w.release(Some(Hex::new(1, 0)));
+    w.edit().release(Some(Hex::new(1, 0)));
     assert_eq!(w.sim, before);
     assert_eq!(w.focus, picked(&[Id::Glyph(0)]));
 }
@@ -1147,11 +1155,11 @@ fn turning_while_held_keeps_the_grabbed_slot_under_the_cursor() {
     let slot = bonder.slots().nth(1).unwrap();
     let mut gesture = w.press(px(slot), px(slot));
     w.drag(&mut gesture, px(slot) + Vec2::new(DRAG_PX * 2.0, 0.0));
-    w.key(KeyCode::KeyA, false);
-    w.key(KeyCode::KeyA, false);
-    w.key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyA, false);
+    w.edit().key(KeyCode::KeyA, false);
+    w.edit().key(KeyCode::KeyD, false);
     let to = Hex::new(-1, -1);
-    w.release(Some(to));
+    w.edit().release(Some(to));
     let moved = w.sim.glyphs[0].unwrap();
     assert_eq!(moved.dir, 3);
     assert_eq!(moved.slots().nth(1), Some(to));
@@ -1165,11 +1173,15 @@ fn a_frame_sampled_mid_sweep_draws_a_placed_sprite_strictly_between_rest_angles(
     w.focus = picked(&[Id::Glyph(0)]);
     let start = facing(0);
     let end = facing(1);
-    w.key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyD, false);
     assert_eq!(w.sim.glyphs[0].unwrap().dir, 1);
     assert_eq!(w.turn_phase(), 0.0);
-    w.advance(w.period * TURN_MOTION * 0.3);
-    let angle = w.facing_poses(TurnTarget::Board(Id::Glyph(0)), px(ORIGIN))[0].angle;
+    let dt = w.period * TURN_MOTION * 0.3;
+    w.edit().advance(dt);
+    let angle = w
+        .view()
+        .facing_poses(TurnTarget::Board(Id::Glyph(0)), px(ORIGIN))[0]
+        .angle;
     assert!(end < angle && angle < start, "{end} < {angle} < {start}");
 }
 
@@ -1183,7 +1195,7 @@ fn a_held_machine_turn_changes_its_state_before_its_sprite_finishes_sweeping() {
     w.pointer = Some(pointer);
     w.drag(&mut gesture, pointer);
     assert!(w.has_rollback());
-    w.key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyD, false);
     assert!((w.board_phase() - 0.4).abs() < 1e-5);
     let Some(Focus::Hold { set, .. }) = &w.focus else {
         panic!("the machine is not held")
@@ -1192,10 +1204,12 @@ fn a_held_machine_turn_changes_its_state_before_its_sprite_finishes_sweeping() {
     assert_eq!(w.turn_phase(), 0.0);
     let start = facing(0);
     let end = facing(1);
-    w.advance(w.period * TURN_MOTION * 0.3);
-    let angle = w.facing_poses(TurnTarget::Held, pointer)[0].angle;
+    let dt = w.period * TURN_MOTION * 0.3;
+    w.edit().advance(dt);
+    let angle = w.view().facing_poses(TurnTarget::Held, pointer)[0].angle;
     assert!(end < angle && angle < start, "{end} < {angle} < {start}");
-    w.advance(w.period * TURN_MOTION);
+    let dt = w.period * TURN_MOTION;
+    w.edit().advance(dt);
     assert!((w.since - w.period * 0.4).abs() < 1e-5);
 }
 
@@ -1213,7 +1227,7 @@ fn a_machine_turn_follows_the_twist_not_the_arm_swing() {
     w.running = false;
     w.since = w.period;
     w.focus = picked(&[Id::Glyph(0)]);
-    w.key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyD, false);
     let turn = w.turn.as_ref().unwrap();
     for i in 1..10 {
         let t = i as f32 / 10.0;
@@ -1230,12 +1244,16 @@ fn six_turn_presses_land_the_sprite_exactly_on_its_start_angle() {
     w.focus = picked(&[Id::Glyph(0)]);
     let start = facing(0);
     for _ in 0..6 {
-        w.key(KeyCode::KeyD, false);
+        w.edit().key(KeyCode::KeyD, false);
     }
     assert_eq!(w.sim.glyphs[0].unwrap().dir, 0);
-    w.advance(w.period * TURN_MOTION);
+    let dt = w.period * TURN_MOTION;
+    w.edit().advance(dt);
     assert!(w.turn.is_none());
-    let angle = w.facing_poses(TurnTarget::Board(Id::Glyph(0)), px(ORIGIN))[0].angle;
+    let angle = w
+        .view()
+        .facing_poses(TurnTarget::Board(Id::Glyph(0)), px(ORIGIN))[0]
+        .angle;
     assert_eq!(angle, start);
 }
 
@@ -1247,13 +1265,17 @@ fn an_editor_turn_during_an_arm_sweep_finishes_at_the_new_simulation_facing() {
     w.sim.arms[0].dir = 1;
     w.since = w.period * 0.3;
     w.focus = picked(&[Id::Arm(0)]);
-    w.key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyD, false);
     assert_eq!(w.sim.arms[0].dir, 2);
     let turn = w.turn.as_ref().unwrap();
     assert!((turn.from[0].angle + turn.angle - facing(2)).abs() < 1e-5);
     assert_eq!(turn.poses(1.0, px(DIRS[0]))[0].at, px(DIRS[0]));
-    w.advance(w.period * TURN_MOTION);
-    let angle = w.facing_poses(TurnTarget::Board(Id::Arm(0)), px(DIRS[0]))[0].angle;
+    let dt = w.period * TURN_MOTION;
+    w.edit().advance(dt);
+    let angle = w
+        .view()
+        .facing_poses(TurnTarget::Board(Id::Arm(0)), px(DIRS[0]))[0]
+        .angle;
     assert_eq!(angle, facing(2));
 }
 
@@ -1280,7 +1302,7 @@ fn overlapping_arm_hands_pick_by_position_in_every_storage_order() {
     assert_eq!(right.hand(), ORIGIN);
     for arms in [vec![left.clone(), right.clone()], vec![right, left]] {
         let w = lone(vec![], arms);
-        assert_eq!(w.anchor(hit(&w, px(ORIGIN)).unwrap()), DIRS[3]);
+        assert_eq!(w.view().anchor(hit(&w, px(ORIGIN)).unwrap()), DIRS[3]);
     }
 }
 
@@ -1320,7 +1342,7 @@ fn an_atom_body_and_the_rest_of_its_machine_cell_pick_the_same_targets_the_hover
             let mut w = atom_over_machine(reverse_atoms, reverse_glyphs);
             let hovered = hit(&w, centre).unwrap();
             assert!(matches!(hovered, Id::Atom(_)));
-            assert_eq!(w.anchor(hovered), ORIGIN);
+            assert_eq!(w.view().anchor(hovered), ORIGIN);
             let mut gesture = w.press(centre, centre);
             assert!(w.picks(hovered));
             assert!(matches!(w.down, Some(Press::Atom { id, .. }) if Id::Atom(id) == hovered));
@@ -1338,7 +1360,7 @@ fn an_atom_body_and_the_rest_of_its_machine_cell_pick_the_same_targets_the_hover
             let mut w = atom_over_machine(reverse_atoms, reverse_glyphs);
             let hovered = hit(&w, corner).unwrap();
             assert!(matches!(hovered, Id::Glyph(_)));
-            assert_eq!(w.anchor(hovered), ORIGIN);
+            assert_eq!(w.view().anchor(hovered), ORIGIN);
             let mut gesture = w.press(corner, corner);
             assert!(w.picks(hovered));
             assert!(matches!(w.down, Some(Press::Cell { .. })));
@@ -1364,7 +1386,7 @@ fn an_atom_over_a_machine_raises_the_card_selected_by_the_point_aware_target() {
             let mut w = atom_over_machine(reverse_atoms, reverse_glyphs);
             let item = {
                 let frame = Frame::between(&w.prev, w.shown(), w.phase());
-                w.target_item(centre, &frame)
+                w.view().target_item(centre, &frame)
             };
             w.set_hover(item);
             assert_eq!(
@@ -1373,7 +1395,7 @@ fn an_atom_over_a_machine_raises_the_card_selected_by_the_point_aware_target() {
             );
             let item = {
                 let frame = Frame::between(&w.prev, w.shown(), w.phase());
-                w.target_item(corner, &frame)
+                w.view().target_item(corner, &frame)
             };
             w.set_hover(item);
             assert_eq!(
@@ -1438,7 +1460,7 @@ fn consuming_a_pressed_atom_cancels_the_drag_before_its_slot_is_reused() {
     let mut w = World::new(fixture(Machine::Glyph(GlyphKind::Converter(AtomKind::Amber))).sim);
     let mut gesture = w.press(px(ORIGIN), px(ORIGIN));
     assert!(matches!(w.down, Some(Press::Atom { id: 0, .. })));
-    w.step();
+    w.edit().step();
     assert_eq!(
         w.sim.atoms[0],
         Some(Atom {
@@ -1454,7 +1476,7 @@ fn consuming_a_pressed_atom_cancels_the_drag_before_its_slot_is_reused() {
 #[test]
 fn a_consumed_slot_cannot_borrow_its_previous_atoms_drawn_body() {
     let mut w = World::new(fixture(Machine::Glyph(GlyphKind::Converter(AtomKind::Amber))).sim);
-    w.step();
+    w.edit().step();
     w.since = w.period * 0.1;
     assert_eq!(hit(&w, px(ORIGIN)), Some(Id::Glyph(0)));
     w.since = w.period;
@@ -1462,9 +1484,9 @@ fn a_consumed_slot_cannot_borrow_its_previous_atoms_drawn_body() {
 
     let mut replay = World::new(fixture(Machine::Glyph(GlyphKind::Converter(AtomKind::Amber))).sim);
     replay.running = false;
-    replay.key(KeyCode::KeyG, false);
-    replay.key(KeyCode::KeyG, false);
-    replay.key(KeyCode::KeyS, false);
+    replay.edit().key(KeyCode::KeyG, false);
+    replay.edit().key(KeyCode::KeyG, false);
+    replay.edit().key(KeyCode::KeyS, false);
     assert_eq!(replay.prev, *replay.shown());
     assert_eq!(hit(&replay, px(ORIGIN)), Some(Id::Atom(0)));
 }
@@ -1474,15 +1496,15 @@ fn changing_the_preview_cancels_a_pending_atom_press() {
     let mut w = World::new(fixture(Machine::Glyph(GlyphKind::Converter(AtomKind::Amber))).sim);
     w.running = false;
     w.press(px(ORIGIN), px(ORIGIN));
-    w.key(KeyCode::KeyG, false);
+    w.edit().key(KeyCode::KeyG, false);
     assert!(w.down.is_none());
     w.press(px(ORIGIN), px(ORIGIN));
-    w.key(KeyCode::KeyS, false);
+    w.edit().key(KeyCode::KeyS, false);
     assert!(w.down.is_none());
     w.press(px(ORIGIN), px(ORIGIN));
-    w.key(KeyCode::KeyG, false);
+    w.edit().key(KeyCode::KeyG, false);
     w.press(px(ORIGIN), px(ORIGIN));
-    w.key(KeyCode::Space, false);
+    w.edit().key(KeyCode::Space, false);
     assert!(w.down.is_none());
 }
 
@@ -1493,7 +1515,7 @@ fn a_click_on_a_body_cell_focuses_the_machine_without_moving_it() {
     let slot = bonder.slots().nth(1).unwrap();
     let mut gesture = w.press(px(slot), px(slot));
     w.drag(&mut gesture, px(slot) + Vec2::new(DRAG_PX / 2.0, 0.0));
-    w.release(Some(slot));
+    w.edit().release(Some(slot));
     assert_eq!(w.focus, picked(&[Id::Glyph(0)]));
     assert_eq!(w.sim.glyphs, vec![Some(bonder)]);
 }
@@ -1529,8 +1551,8 @@ fn the_marquee_picks_every_machine_with_a_body_cell_inside_and_none_outside() {
     let w = cluster();
     assert_eq!(w.sim.arms[0].hand(), Hex::new(2, 0));
     assert_eq!(w.sim.arms[1].hand(), Hex::new(-2, 0));
-    assert_eq!(w.marquee(px(CORNER_A), px(CORNER_B)), INSIDE);
-    assert_eq!(w.marquee(px(CORNER_B), px(CORNER_A)), INSIDE);
+    assert_eq!(w.view().marquee(px(CORNER_A), px(CORNER_B)), INSIDE);
+    assert_eq!(w.view().marquee(px(CORNER_B), px(CORNER_A)), INSIDE);
 }
 
 #[test]
@@ -1541,7 +1563,7 @@ fn a_drag_from_empty_ground_selects_and_a_click_on_empty_ground_clears() {
     assert_eq!(w.focus, picked(&INSIDE));
     assert_eq!(w.sim, before);
     w.press(px(CORNER_A), px(CORNER_A));
-    w.release(Some(CORNER_A));
+    w.edit().release(Some(CORNER_A));
     assert_eq!(w.focus, None);
     assert_eq!(w.sim, before);
 }
@@ -1578,7 +1600,7 @@ fn a_press_on_an_unselected_arm_focuses_it_alone_and_a_press_on_the_ground_start
     assert!(
         matches!(&w.focus, Some(Focus::Hold { set, back: Back::Pick { pick, .. }, .. }) if set.arms.len() == 1 && *pick == [Id::Arm(1)])
     );
-    w.release(None);
+    w.edit().release(None);
     w.pick(INSIDE.to_vec());
     let mut gesture = w.press(px(CORNER_A), px(CORNER_A));
     w.drag(&mut gesture, px(CORNER_A) + Vec2::new(DRAG_PX * 2.0, 0.0));
@@ -1587,7 +1609,9 @@ fn a_press_on_an_unselected_arm_focuses_it_alone_and_a_press_on_the_ground_start
 }
 
 fn offsets(w: &World, ids: &[Id]) -> Vec<(Hex, usize)> {
-    ids.iter().map(|id| (w.anchor(*id), w.dir(*id))).collect()
+    ids.iter()
+        .map(|id| (w.view().anchor(*id), w.view().dir(*id)))
+        .collect()
 }
 
 #[test]
@@ -1598,10 +1622,10 @@ fn a_rotated_array_keeps_every_pairwise_offset_up_to_rotation_and_advances_every
     let grab = ORIGIN;
     let mut gesture = w.press(px(grab), px(grab));
     w.drag(&mut gesture, px(grab) + Vec2::new(DRAG_PX * 2.0, 0.0));
-    w.key(KeyCode::KeyD, false);
-    w.key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyD, false);
     let to = Hex::new(4, -3);
-    w.release(Some(to));
+    w.edit().release(Some(to));
     let after = offsets(&w, &INSIDE);
     for (i, (at_i, dir_i)) in before.iter().enumerate() {
         assert_eq!(after[i].1, (dir_i + 2) % 6);
@@ -1666,10 +1690,10 @@ fn turning_a_placed_arm_turns_its_future_moves_without_rewriting_its_tape() {
         vec![Arm::new(ArmLength::One, ORIGIN, 0, tape.clone())],
     );
     w.pick(vec![Id::Arm(0)]);
-    w.key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyD, false);
     assert_eq!(w.sim.arms[0].dir, 1);
     assert_eq!(w.sim.arms[0].tape, tape);
-    w.step();
+    w.edit().step();
     assert_eq!(w.sim.arms[0].pivot, DIRS[1]);
 }
 
@@ -1681,8 +1705,8 @@ fn escape_while_holding_puts_the_set_back_untouched() {
     let before = w.sim.clone();
     let mut gesture = w.press(px(ORIGIN), px(ORIGIN));
     w.drag(&mut gesture, px(ORIGIN) + Vec2::new(DRAG_PX * 2.0, 0.0));
-    w.key(KeyCode::KeyD, false);
-    w.key(KeyCode::Escape, false);
+    w.edit().key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::Escape, false);
     assert_eq!(w.sim, before);
     assert_eq!(w.focus, picked(&INSIDE));
 }
@@ -1692,20 +1716,20 @@ fn cut_removes_the_selection_and_paste_reproduces_it_under_the_cursor() {
     let mut w = cluster();
     w.pick(INSIDE.to_vec());
     w.sim.arms[0].pc = 1;
-    let text = w.copy(&INSIDE).unwrap();
+    let text = w.view().copy(&INSIDE).unwrap();
     let mut expected = text.parse::<Fragment>().unwrap().into_sim();
     turn(&mut expected, Spin::Cw);
     let (other_arm, other_glyph) = (w.sim.arms[1].clone(), w.sim.glyphs[1]);
-    w.delete(&INSIDE);
+    w.edit().delete(&INSIDE);
     assert_eq!(w.sim.arms, vec![other_arm.clone()]);
     assert_eq!(w.sim.glyphs, vec![None, other_glyph]);
     assert_eq!(w.focus, None);
-    assert!(w.paste_text(&text));
+    assert!(w.edit().paste_text(&text));
     assert!(matches!(
         &w.focus,
         Some(Focus::Hold { set, back: Back::Inventory, .. }) if set.arms.len() == 1 && set.glyphs.len() == 1
     ));
-    w.key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyD, false);
     let to = Hex::new(5, 5);
     w.press(px(to), px(to));
     assert_eq!(w.sim.arms.len(), 2);
@@ -1721,7 +1745,7 @@ fn cut_removes_the_selection_and_paste_reproduces_it_under_the_cursor() {
     assert_eq!(w.sim.arms[1].tape, expected.arms[0].tape);
     assert_eq!(w.sim.arms[1].pc, 1);
     assert_eq!(w.focus, picked(&pasted));
-    assert!(w.copy(&pasted).is_some());
+    assert!(w.view().copy(&pasted).is_some());
     assert_eq!(w.sim.arms.len(), 2);
 }
 
@@ -1740,11 +1764,11 @@ fn a_click_on_an_arm_focuses_its_tape_with_the_cursor_at_the_end_and_a_reclick_p
 {
     let mut w = armed(vec![Instr::Wait, Instr::Wait]);
     w.press(px(ORIGIN), px(ORIGIN));
-    w.release(Some(ORIGIN));
+    w.edit().release(Some(ORIGIN));
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 2 }));
-    w.key(KeyCode::Home, false);
+    w.edit().key(KeyCode::Home, false);
     w.press(px(ORIGIN), px(ORIGIN));
-    w.release(Some(ORIGIN));
+    w.edit().release(Some(ORIGIN));
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 2 }));
 }
 
@@ -1753,20 +1777,20 @@ fn f_and_d_on_a_clicked_fresh_arm_write_grab_and_rotate_that_run_on_the_steps_an
     let mut w = armed(vec![]);
     w.running = false;
     w.press(px(ORIGIN), px(ORIGIN));
-    w.release(Some(ORIGIN));
+    w.edit().release(Some(ORIGIN));
     let before = w.sim.clone();
-    w.key(KeyCode::KeyF, false);
-    w.key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyF, false);
+    w.edit().key(KeyCode::KeyD, false);
     assert_eq!(w.sim.arms[0].tape, vec![Instr::Grab, Instr::Rot(Spin::Cw)]);
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 2 }));
     assert!(!w.sim.arms[0].holding);
     assert_eq!(w.sim.arms[0].dir, before.arms[0].dir);
     assert_eq!(w.sim.atoms, before.atoms);
     assert_eq!(w.ghost, None);
-    w.key(KeyCode::KeyG, false);
+    w.edit().key(KeyCode::KeyG, false);
     assert!(w.shown().arms[0].holding);
     assert_eq!(w.shown().atoms[0].unwrap().pos, DIRS[0]);
-    w.key(KeyCode::KeyG, false);
+    w.edit().key(KeyCode::KeyG, false);
     assert_eq!(w.shown().arms[0].dir, 1);
     assert_eq!(w.shown().atoms[0].unwrap().pos, DIRS[1]);
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 2 }));
@@ -1779,10 +1803,10 @@ fn z_deletes_the_focused_machine() {
         .glyphs
         .push(Some(Glyph::new(GlyphKind::Bonder, Hex::new(3, 3), 0)));
     w.pick(vec![Id::Glyph(0)]);
-    w.key(KeyCode::KeyZ, false);
+    w.edit().key(KeyCode::KeyZ, false);
     assert_eq!(w.sim.glyphs, vec![None]);
     w.pick(vec![Id::Arm(0)]);
-    w.key(KeyCode::KeyZ, false);
+    w.edit().key(KeyCode::KeyZ, false);
     assert!(w.sim.arms.is_empty());
     assert_eq!(w.focus, None);
 }
@@ -1790,10 +1814,10 @@ fn z_deletes_the_focused_machine() {
 #[test]
 fn the_shifted_keys_write_the_six_moves_to_a_focused_tape() {
     let mut w = armed(vec![Instr::Wait]);
-    w.focus_tape(0);
+    w.edit().focus_tape(0);
     use KeyCode::*;
     for key in [KeyW, KeyE, KeyC, KeyX, KeyZ, KeyQ] {
-        w.key(key, true);
+        w.edit().key(key, true);
     }
     assert_eq!(
         w.sim.arms[0].tape,
@@ -1803,9 +1827,9 @@ fn the_shifted_keys_write_the_six_moves_to_a_focused_tape() {
             .collect::<Vec<_>>()
     );
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 7 }));
-    w.key(KeyF, false);
+    w.edit().key(KeyF, false);
     assert_eq!(w.sim.arms[0].tape[7], Instr::Grab);
-    w.key(KeyZ, false);
+    w.edit().key(KeyZ, false);
     assert_eq!(w.sim.arms[0].tape.len(), 7);
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 7 }));
 }
@@ -1873,12 +1897,12 @@ fn mid_move_the_base_hand_and_held_atom_slide_together() {
 #[test]
 fn tape_focus_keys_insert_at_the_cursor_and_leave_the_arm_alone() {
     let mut w = armed(vec![Instr::Wait, Instr::Drop]);
-    w.focus_tape(0);
-    w.key(KeyCode::ArrowLeft, false);
-    w.key(KeyCode::KeyF, false);
-    w.key(KeyCode::KeyA, false);
-    w.key(KeyCode::KeyD, false);
-    w.key(KeyCode::KeyX, false);
+    w.edit().focus_tape(0);
+    w.edit().key(KeyCode::ArrowLeft, false);
+    w.edit().key(KeyCode::KeyF, false);
+    w.edit().key(KeyCode::KeyA, false);
+    w.edit().key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyX, false);
     assert_eq!(
         w.sim.arms[0].tape,
         vec![
@@ -1899,9 +1923,9 @@ fn tape_focus_keys_insert_at_the_cursor_and_leave_the_arm_alone() {
 #[test]
 fn q_and_e_write_pivots_to_a_focused_tape_and_turn_nothing_else() {
     let mut w = armed(vec![Instr::Wait]);
-    w.focus_tape(0);
-    w.key(KeyCode::KeyQ, false);
-    w.key(KeyCode::KeyE, false);
+    w.edit().focus_tape(0);
+    w.edit().key(KeyCode::KeyQ, false);
+    w.edit().key(KeyCode::KeyE, false);
     assert_eq!(
         w.sim.arms[0].tape,
         vec![Instr::Wait, Instr::Pivot(Spin::Ccw), Instr::Pivot(Spin::Cw)]
@@ -1911,12 +1935,13 @@ fn q_and_e_write_pivots_to_a_focused_tape_and_turn_nothing_else() {
         .glyphs
         .push(Some(Glyph::new(GlyphKind::Bonder, Hex::new(3, 3), 2)));
     w.pick(vec![Id::Glyph(0)]);
-    w.key(KeyCode::KeyQ, false);
-    w.key(KeyCode::KeyE, false);
+    w.edit().key(KeyCode::KeyQ, false);
+    w.edit().key(KeyCode::KeyE, false);
     assert_eq!(w.sim.glyphs[0].unwrap().dir, 2);
-    w.lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
-    w.key(KeyCode::KeyQ, false);
-    w.key(KeyCode::KeyE, false);
+    w.edit()
+        .lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
+    w.edit().key(KeyCode::KeyQ, false);
+    w.edit().key(KeyCode::KeyE, false);
     assert_eq!(held_dir(&w), 0);
 }
 
@@ -1925,33 +1950,34 @@ fn glyph_focus_and_a_held_item_turn_with_a_and_d() {
     let bonder = Glyph::new(GlyphKind::Bonder, ORIGIN, 0);
     let mut w = lone(vec![bonder], vec![]);
     w.pick(vec![Id::Glyph(0)]);
-    w.key(KeyCode::KeyA, false);
+    w.edit().key(KeyCode::KeyA, false);
     assert_eq!(w.sim.glyphs[0].unwrap().dir, 5);
-    w.key(KeyCode::KeyD, false);
-    w.key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyD, false);
     assert_eq!(w.sim.glyphs[0].unwrap().dir, 1);
     assert_eq!(w.prev, w.sim);
-    w.lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
-    w.key(KeyCode::KeyD, false);
+    w.edit()
+        .lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
+    w.edit().key(KeyCode::KeyD, false);
     assert_eq!(held_dir(&w), 1);
-    w.key(KeyCode::KeyA, false);
-    w.key(KeyCode::KeyA, false);
+    w.edit().key(KeyCode::KeyA, false);
+    w.edit().key(KeyCode::KeyA, false);
     assert_eq!(held_dir(&w), 5);
 }
 
 #[test]
 fn z_in_tape_focus_removes_the_instruction_before_the_cursor() {
     let mut w = armed(vec![Instr::Grab, Instr::Rot(Spin::Cw), Instr::Drop]);
-    w.focus_tape(0);
-    w.key(KeyCode::ArrowLeft, false);
-    w.key(KeyCode::KeyZ, false);
+    w.edit().focus_tape(0);
+    w.edit().key(KeyCode::ArrowLeft, false);
+    w.edit().key(KeyCode::KeyZ, false);
     assert_eq!(w.sim.arms[0].tape, vec![Instr::Grab, Instr::Drop]);
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 1 }));
-    w.key(KeyCode::Home, false);
-    w.key(KeyCode::KeyZ, false);
+    w.edit().key(KeyCode::Home, false);
+    w.edit().key(KeyCode::KeyZ, false);
     assert_eq!(w.sim.arms[0].tape, vec![Instr::Grab, Instr::Drop]);
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 0 }));
-    w.key(KeyCode::End, false);
+    w.edit().key(KeyCode::End, false);
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 2 }));
 }
 
@@ -1962,9 +1988,9 @@ fn a_copied_arm_keeps_its_counter_but_not_transient_running_state() {
     w.sim.arms[0].holding = true;
     w.sim.arms[0].stall = Some(Stall::Illegal);
     w.pick(vec![Id::Arm(0)]);
-    let text = w.copy(&[Id::Arm(0)]).unwrap();
+    let text = w.view().copy(&[Id::Arm(0)]).unwrap();
     w.focus = None;
-    assert!(w.paste_text(&text));
+    assert!(w.edit().paste_text(&text));
     w.press(px(Hex::new(6, 6)), px(Hex::new(6, 6)));
     let pasted = &w.sim.arms[2];
     let mut expected = Arm::new(ArmLength::One, Hex::new(6, 6), 0, pasted.tape.clone());
@@ -1976,7 +2002,7 @@ fn a_copied_arm_keeps_its_counter_but_not_transient_running_state() {
 fn a_press_whose_selection_was_cleared_before_the_drag_lifts_nothing() {
     let mut w = cluster();
     let mut gesture = w.press(px(ORIGIN), px(ORIGIN));
-    w.key(KeyCode::Escape, false);
+    w.edit().key(KeyCode::Escape, false);
     w.drag(&mut gesture, px(ORIGIN) + Vec2::new(DRAG_PX * 2.0, 0.0));
     assert_eq!(w.focus, None);
     assert_eq!(w.down, None);
@@ -1986,9 +2012,10 @@ fn a_press_whose_selection_was_cleared_before_the_drag_lifts_nothing() {
 fn a_palette_placement_lands_its_anchor_on_the_cursor_cell() {
     let mut w = lone(vec![], vec![]);
     stocked(&mut w, Machine::Arm(ArmLength::One), 1);
-    w.lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
+    w.edit()
+        .lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
     let to = Hex::new(-2, 3);
-    w.release(Some(to));
+    w.edit().release(Some(to));
     assert_eq!(w.sim.arms[0].pivot, to);
     assert_eq!(w.focus, picked(&[Id::Arm(0)]));
 }
@@ -2002,9 +2029,9 @@ fn a_click_on_a_bare_atom_picks_it_and_z_deletes_it_severing_its_bonds_returning
     let stock = w.sim.inventory;
     w.press(px(ORIGIN), px(ORIGIN));
     assert_eq!(w.focus, picked(&[Id::Atom(mid)]));
-    w.release(Some(ORIGIN));
+    w.edit().release(Some(ORIGIN));
     assert_eq!(w.focus, picked(&[Id::Atom(mid)]));
-    w.key(KeyCode::KeyZ, false);
+    w.edit().key(KeyCode::KeyZ, false);
     assert_eq!(w.sim.atoms[mid], None);
     assert_eq!(w.sim.atoms[left].unwrap().pos, DIRS[3]);
     assert_eq!(w.sim.atoms[right].unwrap().pos, DIRS[0]);
@@ -2012,7 +2039,7 @@ fn a_click_on_a_bare_atom_picks_it_and_z_deletes_it_severing_its_bonds_returning
     assert_eq!(w.sim.inventory, stock);
     assert_eq!(w.focus, None);
     w.press(px(Hex::new(4, 4)), px(Hex::new(4, 4)));
-    w.key(KeyCode::KeyZ, false);
+    w.edit().key(KeyCode::KeyZ, false);
     assert_eq!(w.sim.glyphs, vec![None]);
     assert_eq!(count(&w, Machine::Glyph(GlyphKind::Bonder)), 1);
 }
@@ -2022,11 +2049,11 @@ fn z_on_an_atom_at_a_ghost_frame_leaves_both_frames_as_they_were() {
     let mut w = lone(vec![], vec![]);
     w.running = false;
     let [_, mid, _] = chain(&mut w);
-    w.resim(1);
+    w.edit().resim(1);
     let (sim, ghost) = (w.sim.clone(), w.ghost.clone());
     w.press(px(ORIGIN), px(ORIGIN));
     assert_eq!(w.focus, picked(&[Id::Atom(mid)]));
-    w.key(KeyCode::KeyZ, false);
+    w.edit().key(KeyCode::KeyZ, false);
     assert_eq!(w.sim, sim);
     assert_eq!(w.ghost, ghost);
     assert_eq!(w.shown().bonds.len(), 2);
@@ -2040,33 +2067,33 @@ fn g_drops_a_picked_atom_from_the_pick_as_s_does() {
     let [_, mid, _] = chain(&mut w);
     w.press(px(ORIGIN), px(ORIGIN));
     assert_eq!(w.focus, picked(&[Id::Atom(mid)]));
-    w.key(KeyCode::KeyG, false);
-    assert_eq!(w.ghosts(), 1);
+    w.edit().key(KeyCode::KeyG, false);
+    assert_eq!(w.view().ghosts(), 1);
     assert_eq!(w.focus, None);
 }
 
 #[test]
 fn space_keeps_the_interior_projection_and_autoplay_advances_it() {
     let mut game = Game::new(sim::start());
-    game.enter(Some(0));
+    game.cross(Crossing::Enter(0));
     let baseline = game.sim().clone();
     for _ in 0..3 {
         game.key(KeyCode::KeyG, false);
     }
     game.key(KeyCode::Space, false);
-    assert_eq!(game.ghosts(), 3);
+    assert_eq!(game.view().ghosts(), 3);
     game.advance(0.4);
-    assert_eq!(game.ghosts(), 4);
+    assert_eq!(game.view().ghosts(), 4);
     assert_eq!(game.sim(), &baseline);
     game.key(KeyCode::KeyG, false);
     game.key(KeyCode::KeyS, false);
-    assert_eq!(game.ghosts(), 4);
+    assert_eq!(game.view().ghosts(), 4);
     game.key(KeyCode::Space, false);
     game.advance(0.4);
-    assert_eq!(game.ghosts(), 4);
-    game.enter(None);
+    assert_eq!(game.view().ghosts(), 4);
+    game.cross(Crossing::Exit);
     game.advance(0.4);
-    assert_eq!(game.ghosts(), 0);
+    assert_eq!(game.view().ghosts(), 0);
     assert_eq!(game.overworld.sim.tick, 3);
 }
 
@@ -2105,7 +2132,7 @@ fn a_drag_from_an_atom_takes_its_whole_compound_off_the_grid_and_a_drag_from_the
     assert_eq!(w.sim.glyphs[0], Some(bonder(ORIGIN, 0)));
     assert_eq!(w.prev, w.sim);
     assert_eq!(w.down, None);
-    w.release(None);
+    w.edit().release(None);
     assert_eq!(w.focus, picked(&[Id::Atom(1)]));
     let beside = px(DIRS[0]) + Vec2::new(ATOM_RADIUS + 4.0, 0.0);
     let mut gesture = w.press(beside, beside);
@@ -2113,7 +2140,7 @@ fn a_drag_from_an_atom_takes_its_whole_compound_off_the_grid_and_a_drag_from_the
     w.drag(&mut gesture, beside + Vec2::new(DRAG_PX * 2.0, 0.0));
     assert!(matches!(held(&w).2, Back::Pick { pick, .. } if pick == [Id::Glyph(0)]));
     assert_eq!(atoms(&w).len(), 3);
-    w.release(None);
+    w.edit().release(None);
     w.press(px(Hex::new(3, 3)), px(Hex::new(3, 3)));
     assert_eq!(
         w.focus,
@@ -2128,13 +2155,13 @@ fn a_and_d_turn_the_lifted_compound_about_the_grabbed_atom_and_escape_puts_it_ba
     pair(&mut w, ORIGIN, BondKind::Single);
     let before = w.sim.clone();
     lift_at(&mut w, ORIGIN);
-    w.key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyD, false);
     assert_eq!(held(&w).0, vec![ORIGIN, DIRS[1]]);
-    w.key(KeyCode::KeyA, false);
-    w.key(KeyCode::KeyA, false);
+    w.edit().key(KeyCode::KeyA, false);
+    w.edit().key(KeyCode::KeyA, false);
     assert_eq!(held(&w).0, vec![ORIGIN, DIRS[5]]);
     taken(&held(&w).2, ORIGIN);
-    w.key(KeyCode::Escape, false);
+    w.edit().key(KeyCode::Escape, false);
     assert_eq!(w.sim, before);
     assert_eq!(w.focus, picked(&[Id::Atom(0)]));
 }
@@ -2188,7 +2215,7 @@ fn a_drop_on_an_atom_or_a_base_pops_back_and_so_does_a_release_over_the_panels()
         assert_eq!(w.prev, before);
         assert_eq!(w.focus, picked(&[Id::Atom(0)]));
         lift_at(&mut w, ORIGIN);
-        w.release(None);
+        w.edit().release(None);
         assert_eq!(w.sim, before);
         assert_eq!(w.focus, picked(&[Id::Atom(0)]));
     }
@@ -2198,7 +2225,7 @@ fn carried_as_one(w: &World, pointer: Vec2) -> f32 {
     let Some(Focus::Hold { set, .. }) = &w.focus else {
         panic!("not holding: {:?}", w.focus)
     };
-    let drawn = w.facing_poses(TurnTarget::Held, pointer);
+    let drawn = w.view().facing_poses(TurnTarget::Held, pointer);
     assert_eq!(drawn.len(), set.ids().count());
     assert!(set.ids().all(|id| drawn.iter().any(|pose| pose.id == id)));
     let rest = |id: Id| match id {
@@ -2240,32 +2267,32 @@ fn building_cues_follow_successful_edits_not_selection_or_refusal() {
     w.pick(vec![Id::Glyph(0)]);
     assert!(w.actions.is_empty());
     w.pointer = Some(px(ORIGIN));
-    w.key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyD, false);
     assert_eq!(w.actions.len(), 1);
     w.actions.clear();
-    w.delete(&[Id::Glyph(0)]);
+    w.edit().delete(&[Id::Glyph(0)]);
     assert_eq!(w.actions.len(), 1);
     w.actions.clear();
     let mut set = Sim::empty();
     set.glyphs.push(Some(bonder(ORIGIN, 0)));
-    w.lift(set);
+    w.edit().lift(set);
     assert_eq!(w.actions.len(), 1);
     w.actions.clear();
-    w.place(None);
+    w.edit().place(None);
     assert!(w.actions.is_empty());
     let mut w = lone(
         Vec::new(),
         vec![Arm::new(ArmLength::One, ORIGIN, 0, Vec::new())],
     );
     w.sim.fill_inventory();
-    w.focus_tape(0);
-    w.key(KeyCode::KeyD, false);
+    w.edit().focus_tape(0);
+    w.edit().key(KeyCode::KeyD, false);
     assert_eq!(w.actions.len(), 1);
     w.actions.clear();
-    w.key(KeyCode::Backspace, false);
+    w.edit().key(KeyCode::Backspace, false);
     assert_eq!(w.actions.len(), 1);
     w.actions.clear();
-    w.key(KeyCode::Backspace, false);
+    w.edit().key(KeyCode::Backspace, false);
     assert!(w.actions.is_empty());
 }
 
@@ -2316,11 +2343,12 @@ fn a_pick_of_machines_and_atoms_lifts_carries_turns_and_lands_as_one_from_either
         assert_eq!(w.actions, [pickup]);
         let rotate = ActionCue::of(Action::Rotate, set);
         let drop = ActionCue::new(Action::Drop, set.items());
-        w.key(KeyCode::KeyD, false);
-        w.advance(w.period * TURN_MOTION * 0.3);
+        w.edit().key(KeyCode::KeyD, false);
+        let dt = w.period * TURN_MOTION * 0.3;
+        w.edit().advance(dt);
         assert!(carried_as_one(&w, points[2]).abs() > 0.1);
         let to = Hex::new(-5, 5);
-        w.release(Some(to));
+        w.edit().release(Some(to));
         let moved = |cell: Hex| to.add(cell.sub(grab).turned(1));
         assert_eq!(w.sim.glyphs, [Some(bonder(moved(ORIGIN), 1))]);
         assert_eq!(
@@ -2350,7 +2378,7 @@ fn a_clicked_portal_blueprint_carries_its_arm_and_atom_as_one_and_lands_picked_w
     w.sim.fill_inventory();
     let portal = w.sim.portals[0].as_ref().unwrap().at;
     w.press(px(portal), px(portal));
-    w.release(Some(portal));
+    w.edit().release(Some(portal));
     let Some(ClipboardRequest::Write(text)) = w.clipboard.take() else {
         panic!("the portal copied nothing")
     };
@@ -2366,10 +2394,11 @@ fn a_clicked_portal_blueprint_carries_its_arm_and_atom_as_one_and_lands_picked_w
         w.pointer = Some(pointer);
         assert_eq!(carried_as_one(&w, pointer), 0.0);
     }
-    w.key(KeyCode::KeyD, false);
-    w.advance(w.period * TURN_MOTION * 0.3);
+    w.edit().key(KeyCode::KeyD, false);
+    let dt = w.period * TURN_MOTION * 0.3;
+    w.edit().advance(dt);
     assert!(carried_as_one(&w, points[2]).abs() > 0.1);
-    w.release(Some(Hex::new(-6, 7)));
+    w.edit().release(Some(Hex::new(-6, 7)));
     let atom = w.sim.atoms.iter().position(Option::is_some).unwrap();
     assert_eq!(w.focus, picked(&[Id::Arm(0), Id::Atom(atom)]));
     let at = w.sim.atoms[atom].unwrap().pos;
@@ -2389,11 +2418,11 @@ fn z_on_a_held_pick_deletes_the_pick_as_z_on_the_board_does() {
         w
     };
     let mut board = world();
-    board.key(KeyCode::KeyZ, false);
+    board.edit().key(KeyCode::KeyZ, false);
     let mut held = world();
     lift_at(&mut held, ORIGIN);
     assert!(held.has_rollback());
-    held.key(KeyCode::KeyZ, false);
+    held.edit().key(KeyCode::KeyZ, false);
     assert_eq!(held.focus, None);
     assert_eq!(held.sim, board.sim);
     assert_eq!(held.sim.glyphs, [None]);
@@ -2434,17 +2463,17 @@ fn a_picked_glyph_turned_onto_another_glyphs_cell_keeps_its_turn_and_turned_onto
     let mut w = lone(vec![mover, other], vec![]);
     w.running = false;
     w.press(px(ORIGIN), px(ORIGIN));
-    w.release(Some(ORIGIN));
+    w.edit().release(Some(ORIGIN));
     assert_eq!(w.focus, picked(&[Id::Glyph(0)]));
-    w.key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyD, false);
     assert_eq!(w.sim.glyphs[0], Some(mover));
-    w.key(KeyCode::KeyA, false);
+    w.edit().key(KeyCode::KeyA, false);
     assert_eq!(w.sim.glyphs[0], Some(bonder(ORIGIN, 5)));
     w.sim
         .arms
         .push(Arm::new(ArmLength::One, Hex::new(3, -1), 3, vec![]));
     w.pick(vec![Id::Arm(0)]);
-    w.key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyD, false);
     assert_eq!(w.sim.arms[0].dir, 4);
 }
 
@@ -2455,13 +2484,13 @@ fn a_palette_glyph_or_a_paste_on_another_glyphs_cell_is_refused_unspent_and_besi
     let mut w = lone(vec![other], vec![]);
     w.running = false;
     w.sim.receive(item);
-    w.lift_inventory(item);
-    w.release(Some(Hex::new(2, 0)));
+    w.edit().lift_inventory(item);
+    w.edit().release(Some(Hex::new(2, 0)));
     assert_eq!(w.sim.glyphs, vec![Some(other)]);
     assert_eq!(w.sim.inventory.count(item), Some(1));
     assert_eq!(w.focus, None);
-    w.lift_inventory(item);
-    w.release(Some(Hex::new(1, 0)));
+    w.edit().lift_inventory(item);
+    w.edit().release(Some(Hex::new(1, 0)));
     assert_eq!(
         w.sim.glyphs,
         vec![Some(other), Some(bonder(Hex::new(1, 0), 0))]
@@ -2469,12 +2498,12 @@ fn a_palette_glyph_or_a_paste_on_another_glyphs_cell_is_refused_unspent_and_besi
     assert_eq!(w.sim.inventory.count(item), Some(0));
     let text = "bonder 0,0 0";
     w.sim.receive(item);
-    assert!(w.paste_text(text));
-    w.release(Some(Hex::new(4, 0)));
+    assert!(w.edit().paste_text(text));
+    w.edit().release(Some(Hex::new(4, 0)));
     assert_eq!(w.sim.glyphs.len(), 2);
     assert_eq!(w.sim.inventory.count(item), Some(1));
-    assert!(w.paste_text(text));
-    w.release(Some(Hex::new(5, 0)));
+    assert!(w.edit().paste_text(text));
+    w.edit().release(Some(Hex::new(5, 0)));
     assert_eq!(w.sim.glyphs[2], Some(bonder(Hex::new(5, 0), 0)));
     assert_eq!(w.sim.inventory.count(item), Some(0));
 }
@@ -2485,8 +2514,9 @@ fn an_arm_whose_hand_reaches_over_a_glyph_lands() {
     let mut w = lone(vec![other], vec![]);
     w.running = false;
     stocked(&mut w, Machine::Arm(ArmLength::One), 1);
-    w.lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
-    w.release(Some(Hex::new(2, 0)));
+    w.edit()
+        .lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
+    w.edit().release(Some(Hex::new(2, 0)));
     assert_eq!(w.sim.arms[0].hand(), other.at);
 }
 
@@ -2533,13 +2563,13 @@ fn a_glyph_dragged_onto_a_base_pops_back_picked_and_a_palette_arm_on_a_glyph_is_
     assert_eq!(w.focus, picked(&[Id::Glyph(0)]));
     let item = Item::Machine(Machine::Arm(ArmLength::One));
     w.sim.receive(item);
-    w.lift_inventory(item);
-    w.release(Some(Hex::new(-2, 0)));
+    w.edit().lift_inventory(item);
+    w.edit().release(Some(Hex::new(-2, 0)));
     assert_eq!(w.sim.arms.len(), 1);
     assert_eq!(w.sim.inventory.count(item), Some(1));
     assert_eq!(w.focus, None);
-    w.lift_inventory(item);
-    w.release(Some(Hex::new(-2, 1)));
+    w.edit().lift_inventory(item);
+    w.edit().release(Some(Hex::new(-2, 1)));
     assert_eq!(w.sim.arms.len(), 2);
     assert_eq!(w.sim.inventory.count(item), Some(0));
 }
@@ -2575,13 +2605,13 @@ fn no_glyph_fires_on_a_carried_compound_and_a_drop_on_an_output_is_eaten_at_the_
     let centre = recipe.centre(sim::Tier::One.radius()).unwrap();
     w.sim.place(&recipe.sim(), at.sub(centre));
     lift_at(&mut w, at);
-    w.step();
+    w.edit().step();
     assert_eq!(count(&w, Machine::Arm(ArmLength::One)), 0);
     w.pointer = Some(px(at));
-    w.release(Some(at));
+    w.edit().release(Some(at));
     assert_eq!(count(&w, Machine::Arm(ArmLength::One)), 0);
     assert_eq!(atoms(&w).len(), 5);
-    w.step();
+    w.edit().step();
     assert_eq!(count(&w, Machine::Arm(ArmLength::One)), 1);
     assert_eq!(atoms(&w), vec![]);
 }
@@ -2590,10 +2620,10 @@ fn no_glyph_fires_on_a_carried_compound_and_a_drop_on_an_output_is_eaten_at_the_
 fn a_machine_lifted_from_the_inventory_is_spent_at_the_drop_and_returned_by_z_and_by_x() {
     let bonder = Item::from(Machine::Glyph(GlyphKind::Bonder));
     let mut w = lone(vec![], vec![]);
-    w.lift_inventory(bonder);
+    w.edit().lift_inventory(bonder);
     assert_eq!(w.focus, None);
     stocked(&mut w, bonder, 1);
-    w.lift_inventory(bonder);
+    w.edit().lift_inventory(bonder);
     assert!(matches!(
         w.focus,
         Some(Focus::Hold {
@@ -2602,26 +2632,26 @@ fn a_machine_lifted_from_the_inventory_is_spent_at_the_drop_and_returned_by_z_an
         })
     ));
     assert_eq!(count(&w, bonder), 1);
-    w.key(KeyCode::Escape, false);
+    w.edit().key(KeyCode::Escape, false);
     assert_eq!(w.focus, None);
     assert_eq!(count(&w, bonder), 1);
-    w.lift_inventory(bonder);
+    w.edit().lift_inventory(bonder);
     let to = Hex::new(-2, 3);
-    w.release(Some(to));
+    w.edit().release(Some(to));
     assert_eq!(count(&w, bonder), 0);
     assert_eq!(w.sim.glyphs[0].unwrap().at, to);
     assert_eq!(w.focus, picked(&[Id::Glyph(0)]));
-    w.lift_inventory(bonder);
+    w.edit().lift_inventory(bonder);
     assert_eq!(w.focus, picked(&[Id::Glyph(0)]));
     stocked(&mut w, bonder, sim::DEFAULT_CAP);
-    let text = w.copy(&[Id::Glyph(0)]).unwrap();
-    w.delete(&[Id::Glyph(0)]);
+    let text = w.view().copy(&[Id::Glyph(0)]).unwrap();
+    w.edit().delete(&[Id::Glyph(0)]);
     assert_eq!(w.sim.glyphs[0], None);
     assert_eq!(count(&w, bonder), sim::DEFAULT_CAP + 1);
-    assert!(w.paste_text(&text));
-    w.release(Some(to));
+    assert!(w.edit().paste_text(&text));
+    w.edit().release(Some(to));
     assert_eq!(count(&w, bonder), sim::DEFAULT_CAP);
-    w.key(KeyCode::KeyZ, false);
+    w.edit().key(KeyCode::KeyZ, false);
     assert_eq!(w.sim.glyphs[0], None);
     assert_eq!(count(&w, bonder), sim::DEFAULT_CAP + 1);
     assert!(w.sim.inventory.full(bonder));
@@ -2636,7 +2666,7 @@ fn a_scroll_over_an_entry_changes_only_that_cap_and_the_glyph_reads_it() {
         vec![],
     );
     w.running = false;
-    w.set_cap(bonder, -(sim::DEFAULT_CAP as i32) - 5);
+    w.edit().set_cap(bonder, -(sim::DEFAULT_CAP as i32) - 5);
     assert_eq!(w.sim.inventory.cap(bonder), Some(1));
     for item in palette().filter(|item| *item != bonder) {
         assert_eq!(
@@ -2645,16 +2675,16 @@ fn a_scroll_over_an_entry_changes_only_that_cap_and_the_glyph_reads_it() {
             "{item:?}"
         );
     }
-    w.set_cap(bonder, i32::MAX);
+    w.edit().set_cap(bonder, i32::MAX);
     assert_eq!(w.sim.inventory.cap(bonder), Some(sim::MAX_CAP));
-    w.set_cap(bonder, -(sim::MAX_CAP as i32));
+    w.edit().set_cap(bonder, -(sim::MAX_CAP as i32));
     stocked(&mut w, bonder, 1);
     pair(&mut w, at, BondKind::Single);
-    w.step();
+    w.edit().step();
     assert_eq!(atoms(&w).len(), 2);
     assert_eq!(count(&w, bonder), 1);
-    w.set_cap(bonder, 1);
-    w.step();
+    w.edit().set_cap(bonder, 1);
+    w.edit().step();
     assert_eq!(atoms(&w), vec![]);
     assert_eq!(count(&w, bonder), 2);
 }
@@ -2717,18 +2747,18 @@ fn a_marquee_over_one_atom_of_a_compound_copies_the_whole_compound_and_the_machi
     let mut gesture = w.press(from, from);
     w.drag(&mut gesture, corner + Vec2::splat(1.0));
     w.pointer = Some(corner + Vec2::splat(1.0));
-    w.release(Some(Hex::new(0, 0)));
+    w.edit().release(Some(Hex::new(0, 0)));
     assert_eq!(w.focus, picked(&[Id::Atom(first)]));
-    assert_eq!(w.copy(&[Id::Atom(first)]).as_deref(), Some(text));
+    assert_eq!(w.view().copy(&[Id::Atom(first)]).as_deref(), Some(text));
     let (lo, hi) = (px(Hex::new(-7, 0)), px(Hex::new(5, 5)));
     let mut gesture = w.press(lo, lo);
     w.drag(&mut gesture, hi);
     w.pointer = Some(hi);
-    w.release(Some(Hex::new(5, 5)));
+    w.edit().release(Some(Hex::new(5, 5)));
     let ids = w.focus.as_ref().unwrap().picked();
     assert!(ids.contains(&Id::Glyph(0)));
     assert_eq!(ids.iter().filter(|id| matches!(id, Id::Atom(_))).count(), 6);
-    let copied = w.copy(&ids).unwrap();
+    let copied = w.view().copy(&ids).unwrap();
     let fragment = copied.parse::<Fragment>().unwrap().into_sim();
     assert_eq!(fragment.glyphs.iter().flatten().count(), 1);
     assert_eq!(fragment.atoms.iter().flatten().count(), 6);
@@ -2752,7 +2782,8 @@ fn the_playback_ticks_with_the_world_clock_holds_its_last_frame_and_loops() {
         let (before, now) = play.sims();
         assert_eq!(*now, f.sim.replay(sim), "tick {t}");
         assert_eq!(*before, f.sim.replay(prev), "tick {t} prev");
-        w.advance(w.period);
+        let dt = w.period;
+        w.edit().advance(dt);
     }
     w.set_hover(Some(Machine::Arm(ArmLength::One).into()));
     assert_eq!(
@@ -2798,13 +2829,14 @@ fn hovering_and_pinning_each_atom_uses_the_machine_on_its_route() {
         sim.spawn(Atom { kind, pos: ORIGIN });
         let mut world = World::new(sim);
         let frame = Frame::between(&world.prev, world.shown(), world.phase());
-        let hover = world.target_item(px(ORIGIN), &frame);
+        let hover = world.view().target_item(px(ORIGIN), &frame);
         world.set_hover(hover);
         assert_eq!(
             world.play.as_ref().map(|play| (play.machine, play.at)),
             Some((machine, 0))
         );
-        world.advance(world.period);
+        let dt = world.period;
+        world.edit().advance(dt);
         assert_eq!(world.hover, Some(Item::Machine(machine)), "{kind:?} hover");
         assert_eq!(
             world.play.as_ref().map(|play| (play.machine, play.at)),
@@ -2964,7 +2996,7 @@ fn a_left_drag_from_a_one_count_palette_row_lifts_the_item_and_pins_nothing() {
     assert!(matches!(world.focus, Some(Focus::Hold { .. })));
     assert!(world.pinned.is_empty());
     world.pointer = Some(px(drop));
-    world.release(Some(drop));
+    world.edit().release(Some(drop));
     assert_eq!(world.sim().inventory.count(item), Some(0));
     assert_eq!(world.sim().glyphs[0].unwrap().at, drop);
     assert!(world.pinned.is_empty());
@@ -3162,8 +3194,8 @@ fn an_arm_whose_compound_the_pointer_lifts_is_left_closed_on_nothing_and_its_rot
     assert_eq!(w.sim.replay(1).arms[0].stall, None);
     lift_at(&mut w, DIRS[0]);
     let to = Hex::new(3, 3);
-    w.release(Some(to));
-    w.step();
+    w.edit().release(Some(to));
+    w.edit().step();
     let arm = &w.sim.arms[0];
     assert_eq!(
         (arm.stall, arm.dir, arm.holding, arm.pc),
@@ -3183,12 +3215,13 @@ fn a_palette_lift_or_a_tape_focus_while_a_compound_is_in_the_hand_leaves_it_ther
     pair(&mut w, ORIGIN, BondKind::Single);
     lift_at(&mut w, ORIGIN);
     let hold = w.focus.clone();
-    w.lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
+    w.edit()
+        .lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
     assert_eq!(w.focus, hold);
-    w.focus_tape(0);
+    w.edit().focus_tape(0);
     assert_eq!(w.focus, hold);
     assert_eq!(atoms(&w), vec![]);
-    w.release(None);
+    w.edit().release(None);
     assert_eq!(atoms(&w), vec![ORIGIN, DIRS[0]]);
 }
 
@@ -3202,11 +3235,11 @@ fn an_arm_covered_by_an_atom_gives_its_body_to_the_atom_and_the_rest_of_its_cell
     pair(&mut w, ORIGIN, BondKind::Single);
     lift_at(&mut w, ORIGIN);
     taken(&held(&w).2, ORIGIN);
-    w.release(None);
+    w.edit().release(None);
     assert_eq!(w.focus, picked(&[Id::Atom(0)]));
     let beside = px(ORIGIN) + Vec2::new(ATOM_RADIUS + 4.0, 0.0);
     w.press(beside, beside);
-    w.release(Some(ORIGIN));
+    w.edit().release(Some(ORIGIN));
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 0 }));
     let mut gesture = w.press(beside, beside);
     w.drag(&mut gesture, beside + Vec2::new(DRAG_PX * 2.0, 0.0));
@@ -3222,10 +3255,10 @@ fn a_source_has_no_palette_row_and_no_inventory_entry_so_nothing_lifts_it() {
     assert_eq!(w.sim.inventory.count(source), None);
     w.sim.receive(source);
     assert_eq!(w.sim.inventory, sim::Inventory::EMPTY);
-    w.lift_inventory(source);
+    w.edit().lift_inventory(source);
     assert_eq!(w.focus, None);
     w.sim.receive(bonder);
-    w.lift_inventory(bonder);
+    w.edit().lift_inventory(bonder);
     assert!(w.holding());
 }
 
@@ -3244,37 +3277,37 @@ fn the_hand_never_picks_lifts_or_deletes_a_source() {
         .at;
     w.pointer = Some(px(source));
     w.press(px(source), px(source));
-    w.release(Some(source));
+    w.edit().release(Some(source));
     assert_eq!(w.focus, None);
     w.press(px(source), px(source));
-    w.key(KeyCode::KeyZ, false);
+    w.edit().key(KeyCode::KeyZ, false);
     assert_eq!(w.sim.glyphs, glyphs);
     lift_at(&mut w, source);
     w.pointer = Some(px(source.add(DIRS[0])));
-    w.release(Some(source.add(DIRS[0])));
+    w.edit().release(Some(source.add(DIRS[0])));
     assert_eq!(w.sim.glyphs, glyphs);
     assert_eq!(w.focus, None);
-    w.step();
+    w.edit().step();
     let glyphs = w.sim.glyphs.clone();
     lift_at(&mut w, source);
     taken(&held(&w).2, source);
-    w.release(Some(source.add(DIRS[0])));
+    w.edit().release(Some(source.add(DIRS[0])));
     assert_eq!(w.sim.glyphs, glyphs);
     assert_eq!(atoms(&w), vec![source.add(DIRS[0])]);
     let far = Vec2::splat(1000.0);
     w.pointer = Some(far);
     let mut gesture = w.press(-far, -far);
     w.drag(&mut gesture, far);
-    w.release(Some(hex_at(far)));
+    w.edit().release(Some(hex_at(far)));
     assert_eq!(w.focus, picked(&[Id::Glyph(1), Id::Glyph(2), Id::Atom(0)]));
-    w.key(KeyCode::KeyZ, false);
+    w.edit().key(KeyCode::KeyZ, false);
     assert_eq!(w.sim.glyphs, vec![glyphs[0], None, None]);
     assert_eq!(atoms(&w), vec![]);
-    w.step();
+    w.edit().step();
     let on_source = w.sim.atom_at(source).unwrap();
     w.press(px(source), px(source));
     assert_eq!(w.focus, picked(&[Id::Atom(on_source)]));
-    w.key(KeyCode::KeyZ, false);
+    w.edit().key(KeyCode::KeyZ, false);
     assert_eq!(atoms(&w), vec![]);
     assert_eq!(w.sim.glyphs, vec![glyphs[0], None, None]);
 }
@@ -3295,22 +3328,22 @@ fn an_insert_spends_the_token_is_refused_at_zero_and_backspace_returns_it() {
     let mut w = armed(vec![]);
     w.sim.inventory = sim::Inventory::EMPTY;
     stocked(&mut w, grab, 1);
-    w.focus_tape(0);
-    w.key(KeyCode::KeyF, false);
+    w.edit().focus_tape(0);
+    w.edit().key(KeyCode::KeyF, false);
     assert_eq!(w.sim.arms[0].tape, vec![Instr::Grab]);
     assert_eq!(count(&w, grab), 0);
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 1 }));
     let before = w.sim.clone();
-    w.key(KeyCode::KeyF, false);
-    w.key(KeyCode::KeyD, false);
+    w.edit().key(KeyCode::KeyF, false);
+    w.edit().key(KeyCode::KeyD, false);
     assert_eq!(w.sim, before);
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 1 }));
-    w.key(KeyCode::Backspace, false);
+    w.edit().key(KeyCode::Backspace, false);
     assert_eq!(w.sim.arms[0].tape, vec![]);
     assert_eq!(count(&w, grab), 1);
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 0 }));
-    w.key(KeyCode::KeyF, false);
-    w.key(KeyCode::KeyZ, false);
+    w.edit().key(KeyCode::KeyF, false);
+    w.edit().key(KeyCode::KeyZ, false);
     assert_eq!((w.sim.arms[0].tape.len(), count(&w, grab)), (0, 1));
 }
 
@@ -3334,14 +3367,14 @@ fn deleting_or_cutting_an_arm_returns_the_arm_and_every_token_on_its_tape() {
     let mut w = armed(tape.clone());
     w.sim.inventory = sim::Inventory::EMPTY;
     w.pick(vec![Id::Arm(0)]);
-    w.key(KeyCode::KeyZ, false);
+    w.edit().key(KeyCode::KeyZ, false);
     assert!(w.sim.arms.is_empty());
     assert_eq!(counts(&w), (1, 2, 1, 1, 0));
     let mut w = armed(tape);
     w.sim.inventory = sim::Inventory::EMPTY;
     w.pick(vec![Id::Arm(0)]);
-    let copied = w.copy(&[Id::Arm(0)]).unwrap();
-    w.delete(&[Id::Arm(0)]);
+    let copied = w.view().copy(&[Id::Arm(0)]).unwrap();
+    w.edit().delete(&[Id::Arm(0)]);
     assert!(w.sim.arms.is_empty());
     assert_eq!(counts(&w), (1, 2, 1, 1, 0));
     assert!(copied.starts_with("arm "));
@@ -3412,7 +3445,7 @@ fn a_paste_pays_its_whole_bill_and_a_short_one_is_refused_whole_naming_the_short
     assert_eq!(counts(&w), (0, 0, 0, 0));
     assert_eq!(w.refused, None);
     assert_eq!(w.focus, picked(&pasted));
-    w.key(KeyCode::KeyZ, false);
+    w.edit().key(KeyCode::KeyZ, false);
     assert_eq!(counts(&w), (1, 1, 1, 2));
     assert_eq!(w.sim.arms.len(), 1);
     assert_eq!(w.sim.glyphs[0], Some(bonder(ORIGIN, 0)));
@@ -3430,8 +3463,8 @@ fn a_compound_paste_pays_for_its_atoms_and_double_bonds_or_changes_nothing() {
     let at = Hex::new(4, 4);
     let mut affordable = lone(vec![], vec![]);
     stocked(&mut affordable, base, 3);
-    assert!(affordable.paste_text(text));
-    affordable.place(Some(at));
+    assert!(affordable.edit().paste_text(text));
+    affordable.edit().place(Some(at));
     assert_eq!(count(&affordable, base), 0);
     assert_eq!(affordable.sim.atoms.iter().flatten().count(), 2);
     assert_eq!(affordable.sim.bonds.len(), 1);
@@ -3440,8 +3473,8 @@ fn a_compound_paste_pays_for_its_atoms_and_double_bonds_or_changes_nothing() {
     let mut unaffordable = lone(vec![], vec![]);
     stocked(&mut unaffordable, base, 2);
     let before = unaffordable.sim.clone();
-    assert!(unaffordable.paste_text(text));
-    unaffordable.place(Some(at));
+    assert!(unaffordable.edit().paste_text(text));
+    unaffordable.edit().place(Some(at));
     assert_eq!(unaffordable.sim, before);
     assert_eq!(
         unaffordable.refused,
@@ -3478,7 +3511,7 @@ fn one_notation_copies_and_pastes_two_machines_a_mid_program_tape_and_a_compound
         kind: BondKind::Single,
     });
     let ids = [Id::Arm(0), Id::Glyph(0), Id::Atom(a)];
-    let text = source.copy(&ids).unwrap();
+    let text = source.view().copy(&ids).unwrap();
     let fragment = text.parse::<Fragment>().unwrap().into_sim();
     assert_eq!(Fragment::of(&fragment).unwrap().to_string(), text);
 
@@ -3486,10 +3519,10 @@ fn one_notation_copies_and_pastes_two_machines_a_mid_program_tape_and_a_compound
     for item in fragment.bill() {
         target.sim.receive(item);
     }
-    assert!(target.paste_text(&text));
-    target.key(KeyCode::KeyD, false);
+    assert!(target.edit().paste_text(&text));
+    target.edit().key(KeyCode::KeyD, false);
     let at = Hex::new(8, 5);
-    target.place(Some(at));
+    target.edit().place(Some(at));
     assert_eq!(target.sim.arms[0].pc, 1);
     assert_eq!(target.sim.arms[0].tape, source.sim.arms[0].tape);
     assert_eq!(target.sim.arms[0].dir, (fragment.arms[0].dir + 1) % 6);
@@ -3508,7 +3541,7 @@ fn one_malformed_machine_line_refuses_the_whole_paste_byte_equal() {
     stocked(&mut w, Item::Atom(AtomKind::Base), 1);
     let before = save::encode(&w.sim, "test");
     let text = "B0,0\narm 1,0 0 F nope\nbonder 2,0 0";
-    assert!(!w.paste_text(text));
+    assert!(!w.edit().paste_text(text));
     assert_eq!(save::encode(&w.sim, "test"), before);
     assert_eq!(w.focus, None);
     assert_eq!(w.refused, None);
@@ -3519,8 +3552,8 @@ fn an_unrepresentable_fragment_translation_is_refused_byte_equal() {
     let mut w = lone(vec![], vec![]);
     stocked(&mut w, Item::Atom(AtomKind::Base), 2);
     let before = save::encode(&w.sim, "test");
-    assert!(w.paste_text("B0,0\nB0,2147483647"));
-    w.place(Some(Hex::new(0, 1)));
+    assert!(w.edit().paste_text("B0,0\nB0,2147483647"));
+    w.edit().place(Some(Hex::new(0, 1)));
     assert_eq!(save::encode(&w.sim, "test"), before);
     assert_eq!(w.focus, None);
     assert_eq!(w.refused, None);
@@ -3531,8 +3564,8 @@ fn an_arm_whose_translated_hand_is_outside_the_grid_is_refused_byte_equal() {
     let mut w = lone(vec![], vec![]);
     stocked(&mut w, Machine::Arm(ArmLength::One), 1);
     let before = save::encode(&w.sim, "test");
-    assert!(w.paste_text("arm 1 0,0 0 - 0"));
-    w.place(Some(Hex::new(i32::MAX, 0)));
+    assert!(w.edit().paste_text("arm 1 0,0 0 - 0"));
+    w.edit().place(Some(Hex::new(i32::MAX, 0)));
     assert_eq!(save::encode(&w.sim, "test"), before);
     assert_eq!(w.focus, None);
     assert_eq!(w.refused, None);
@@ -3550,8 +3583,8 @@ fn a_fragment_that_cannot_be_written_is_not_cut() {
     let ids = [Id::Arm(0), Id::Arm(1)];
     w.pick(ids.to_vec());
     let before = save::encode(&w.sim, "test");
-    assert!(w.copy(&ids).is_none());
-    w.key(KeyCode::KeyX, false);
+    assert!(w.view().copy(&ids).is_none());
+    w.edit().key(KeyCode::KeyX, false);
     assert_eq!(save::encode(&w.sim, "test"), before);
     assert_eq!(w.focus, picked(&ids));
 }
@@ -3559,8 +3592,8 @@ fn a_fragment_that_cannot_be_written_is_not_cut() {
 #[test]
 fn a_paste_does_not_replace_a_held_fragment() {
     let mut w = lone(vec![], vec![]);
-    assert!(w.paste_text("bonder 0,0 0"));
-    assert!(!w.paste_text("arm 1 0,0 0 - 0"));
+    assert!(w.edit().paste_text("bonder 0,0 0"));
+    assert!(!w.edit().paste_text("arm 1 0,0 0 - 0"));
     let Some(Focus::Hold { set, .. }) = &w.focus else {
         panic!("a held fragment")
     };
@@ -3574,8 +3607,8 @@ fn an_atom_drag_from_the_palette_places_one_atom_and_spends_one() {
     let at = Hex::new(4, 4);
     let mut w = lone(vec![], vec![]);
     stocked(&mut w, item, 1);
-    w.lift_inventory(item);
-    w.place(Some(at));
+    w.edit().lift_inventory(item);
+    w.edit().place(Some(at));
     assert_eq!(count(&w, item), 0);
     assert_eq!(
         w.sim.atom_at(at).map(|id| w.sim.atoms[id].unwrap().kind),
@@ -3595,25 +3628,25 @@ fn a_compound_paste_is_refused_on_an_atom_and_beyond_ghost_zero() {
         pos: at,
     });
     let before = occupied.sim.clone();
-    assert!(occupied.paste_text(text));
-    occupied.place(Some(at));
+    assert!(occupied.edit().paste_text(text));
+    occupied.edit().place(Some(at));
     assert_eq!(occupied.sim, before);
     assert_eq!(occupied.refused, None);
 
     let mut on_base = lone(vec![], vec![Arm::new(ArmLength::One, at, 0, vec![])]);
     stocked(&mut on_base, base, 2);
     let before = on_base.sim.clone();
-    assert!(on_base.paste_text(text));
-    on_base.place(Some(at));
+    assert!(on_base.edit().paste_text(text));
+    on_base.edit().place(Some(at));
     assert_eq!(on_base.sim, before);
     assert_eq!(count(&on_base, base), 2);
 
     let mut ghost = lone(vec![], vec![]);
     stocked(&mut ghost, base, 2);
-    ghost.resim(1);
+    ghost.edit().resim(1);
     let before = ghost.sim.clone();
-    assert!(ghost.paste_text(text));
-    ghost.place(Some(at));
+    assert!(ghost.edit().paste_text(text));
+    ghost.edit().place(Some(at));
     assert_eq!(ghost.sim, before);
     assert_eq!(count(&ghost, base), 2);
 }
@@ -3639,10 +3672,10 @@ fn the_refusal_line_goes_on_the_next_press_and_on_the_next_key() {
     let ground = Hex::new(6, 6);
     w.press(px(ground), px(ground));
     assert_eq!(w.refused, None);
-    w.release(Some(ground));
+    w.edit().release(Some(ground));
     pasted(&mut w, &text, at);
     assert_eq!(w.refused, line);
-    w.key(KeyCode::Escape, false);
+    w.edit().key(KeyCode::Escape, false);
     assert_eq!(w.refused, None);
 }
 
@@ -3674,4 +3707,16 @@ fn zoom_about_a_pointer_keeps_card_hit_testing_on_the_updated_camera() {
     viewport.zoom_about(pointer, 0.5);
     assert_eq!(viewport.world(pointer), fixed);
     assert_eq!(world.card_at(viewport.screen(anchor), &viewport), Some(id));
+}
+
+#[test]
+fn portal_focus_keeps_the_recording_format() {
+    for (crossing, json) in [
+        (Crossing::Enter(3), r#"{"Focus":3}"#),
+        (Crossing::Exit, r#"{"Focus":null}"#),
+    ] {
+        let input = Input::Focus(crossing);
+        assert_eq!(serde_json::to_string(&input).unwrap(), json);
+        assert_eq!(serde_json::from_str::<Input>(json).unwrap(), input);
+    }
 }

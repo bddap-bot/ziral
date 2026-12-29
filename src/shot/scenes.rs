@@ -51,20 +51,20 @@ impl Act {
                 return Act::DragPoint(px(cell)).perform(world, viewport, gestures);
             }
             Act::PressPoint(point) => {
-                world.pointer = Some(point);
+                world.set_pointer(Some(point));
                 Some(gestures.press(world, point, point))
             }
             Act::DragPoint(point) => {
-                world.pointer = Some(point);
+                world.set_pointer(Some(point));
                 gestures.drag(point)
             }
             Act::Release(cell) => {
-                world.pointer = Some(px(cell));
-                Some(gestures.release(world.pointer))
+                world.set_pointer(Some(px(cell)));
+                Some(gestures.release(world.pointer()))
             }
             Act::Lift(item) => Some(session::Input::Inventory(item.into())),
             Act::Paste(text) => {
-                world.paste_text(text);
+                world.edit().paste_text(text);
                 None
             }
             Act::BeginPin(item, pointer) => Some(session::Input::Pin(
@@ -73,7 +73,7 @@ impl Act {
                 MouseButton::Right,
             )),
             Act::MoveCard(index, delta) => {
-                if let Some(card) = world.pinned.get(index) {
+                if let Some(card) = world.pinned().get(index) {
                     let cursor = viewport.screen(card.anchor);
                     gestures
                         .card(card.id, cursor, viewport, MouseButton::Left)
@@ -85,13 +85,11 @@ impl Act {
                 }
                 None
             }
-            Act::WheelCard(index, notches) => world.pinned.get(index).and_then(|card| {
+            Act::WheelCard(index, notches) => world.pinned().get(index).and_then(|card| {
                 Gestures::resize_card(world, viewport.screen(card.anchor), notches, viewport)
             }),
             Act::FocusCard(index) => {
-                if let Some(card) = world.pinned.get(index) {
-                    world.focus = Some(Focus::Card(card.id));
-                }
+                world.focus_card(index);
                 None
             }
             Act::Window(act) => return Some(act),
@@ -259,8 +257,8 @@ fn phased(copies: &[(Hex, u64)]) -> Sim {
 pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
     use KeyCode::*;
     let mut world = World::new(sim::preloaded());
-    world.viewer.running = false;
-    world.pointer = Some(px(Hex::new(3, -3)));
+    world.set_running(false);
+    world.set_pointer(Some(px(Hex::new(3, -3))));
     let mut keys = Vec::new();
     let mut script = Vec::new();
     let mut frame = Frame::Micro;
@@ -291,8 +289,8 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             let mut portal = sim::Portal::new(FOCUS);
             portal.sim = fixture(Machine::Arm(ArmLength::One)).sim;
             world.sim.portals.push(Some(portal));
-            world.period = f32::INFINITY;
-            world.pointer = None;
+            world.set_period(f32::INFINITY);
+            world.set_pointer(None);
             script.push((2, Act::Window(WindowAct::ZoomBoard(20.0))));
         }
         "portal" => {
@@ -303,8 +301,8 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 0,
                 vec![Instr::Move(0), Instr::Wait],
             ));
-            world.running = true;
-            world.pointer = None;
+            world.set_running(true);
+            world.set_pointer(None);
             script.push((
                 70,
                 Act::Window(WindowAct::PanBoard(px(sim::START_PORTAL) - px(FOCUS))),
@@ -331,7 +329,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 Machine::Glyph(kind) => world.sim.glyphs.push(Some(Glyph::new(kind, FOCUS, 0))),
                 Machine::Arm(length) => world.sim.arms.push(Arm::new(length, FOCUS, 0, Vec::new())),
             }
-            world.period = f32::INFINITY;
+            world.set_period(f32::INFINITY);
         }
         "source-upgrade" => {
             world.sim = Sim::empty();
@@ -349,7 +347,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             script.push((60, Act::Release(source)));
             script.extend(tap(100, Space));
         }
-        "micro" => world.focus_tape(0),
+        "micro" => world.edit().focus_tape(0),
         "token-recipes" => {
             world.sim = Sim::empty();
             world.set_hover(None);
@@ -374,10 +372,10 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                     world.sim.receive(item);
                 }
             }
-            world.palette_hover = palette().nth(7);
+            world.set_palette_hover(palette().nth(7));
         }
         "pinned-world-93" => {
-            world.hover = None;
+            world.set_hover(None);
             world.pin_world(
                 Machine::Glyph(GlyphKind::Bonder).into(),
                 px(Hex::new(-3, 1)),
@@ -402,7 +400,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 0,
                 KEYS.map(|key| key.instr).to_vec(),
             ));
-            world.focus_tape(0);
+            world.edit().focus_tape(0);
             world.set_hover(Some(Item::Token(Instr::Grab)));
             let viewport = Viewport {
                 cam: px(FOCUS),
@@ -412,7 +410,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             let item = Item::Token(Instr::Rot(Spin::Cw));
             let center = Vec2::new(760.0, 120.0) + card_size(item) / 2.0;
             world.pin_world(item, viewport.world(center));
-            world.refused = Some(Refused {
+            world.set_refused(Refused {
                 at: Hex::new(8, -3),
                 short: vec![Short {
                     item: Item::Token(Instr::Wait),
@@ -541,7 +539,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             sim.glyphs
                 .push(Some(Glyph::new(GlyphKind::Bonder, Hex::new(0, 0), 0)));
             world.sim = sim;
-            world.focus_tape(0);
+            world.edit().focus_tape(0);
         }
         "texture-wide" => {
             let mut sim = Sim::empty();
@@ -579,7 +577,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 .glyphs
                 .insert(3, Some(Glyph::new(GlyphKind::Source, FOCUS, 0)));
             world.sim.glyphs.insert(2, None);
-            world.pointer = None;
+            world.set_pointer(None);
             if name == "source-ring:far" {
                 frame = Frame::Wide;
             }
@@ -595,7 +593,8 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 0,
                 KEYS.map(|key| key.instr).to_vec(),
             ));
-            world.focus_tape(world.sim.arms.len() - 1);
+            let arm = world.sim.arms.len() - 1;
+            world.edit().focus_tape(arm);
         }
         "write" => {
             let arm = Hex::new(-2, 0);
@@ -643,7 +642,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 sim.receive(item);
             }
             world.sim = sim;
-            world.running = false;
+            world.set_running(false);
             script.push((2, Act::Paste(text)));
             script.push((4, Act::Press(Hex::new(-1, -1))));
         }
@@ -660,7 +659,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             sim.place(&input, ORIGIN);
             sim.place(&input.replay(1), Hex::new(3, 0));
             world.sim = sim;
-            world.period = f32::INFINITY;
+            world.set_period(f32::INFINITY);
         }
         "fuse-feed" => {
             use Instr::{Drop, Grab, Move, Rot, Wait};
@@ -740,8 +739,8 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 ));
             }
             world.sim = sim;
-            world.prev = world.sim.clone();
-            world.period = TICK_MS / 1000.0;
+            world.edit().reset_interpolation();
+            world.set_period(TICK_MS / 1000.0);
         }
         "sound" => {
             let mut sim = Sim::empty();
@@ -770,8 +769,8 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             sim.arms.push(receiver);
             sim.arms.push(giver);
             world.sim = sim;
-            world.prev = world.sim.clone();
-            world.period = TICK_MS / 1000.0;
+            world.edit().reset_interpolation();
+            world.set_period(TICK_MS / 1000.0);
         }
         "converter-sheet" => {
             let mut sim = Sim::empty();
@@ -796,7 +795,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 0,
             )));
             world.sim = sim;
-            world.period = f32::INFINITY;
+            world.set_period(f32::INFINITY);
         }
         "craft" | "copy" => {
             let mut sim = sim::start();
@@ -834,10 +833,10 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
         name if name.starts_with("card:") => {
             let machine = look::named(&name[5..]);
             world.sim = Sim::empty();
-            world.period = f32::INFINITY;
-            world.motion = 0.0;
+            world.set_period(f32::INFINITY);
+            world.set_motion(0.0);
             world.set_hover(Some(Item::Machine(machine)));
-            world.play = Some(Play::at(machine, ticks));
+            world.set_play(Play::at(machine, ticks));
         }
         "walk" | "ghost" => {
             let mut sim = Sim::empty();
@@ -876,7 +875,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 ],
             ));
             world.sim = sim;
-            world.focus_tape(0);
+            world.edit().focus_tape(0);
             if name == "ghost" {
                 script.extend(tap(60, Space));
                 script.extend(tap(84, KeyG));
@@ -897,7 +896,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             sim.place(&blueprint, Hex::new(-4, 1));
             sim.place(&rotated, Hex::new(4, -1));
             world.sim = sim;
-            world.focus_tape(0);
+            world.edit().focus_tape(0);
         }
         "arm-lengths-102" => {
             let mut sim = Sim::empty();
@@ -915,10 +914,12 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 sim.arms.push(arm);
             }
             world.sim = sim;
-            world.focus_tape(0);
+            world.edit().focus_tape(0);
         }
         "hold" => {
-            world.lift(fresh(Item::Machine(Machine::Glyph(GlyphKind::Bonder))));
+            world
+                .edit()
+                .lift(fresh(Item::Machine(Machine::Glyph(GlyphKind::Bonder))));
             keys = vec![(KeyD, false); 2];
         }
         "select" => {
@@ -975,7 +976,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 kind: AtomKind::Base,
                 pos: ORIGIN,
             });
-            world.pointer = Some(px(ORIGIN));
+            world.set_pointer(Some(px(ORIGIN)));
             script.push((20, Act::Press(ORIGIN)));
             for step in 0..=40 {
                 let point = px(ORIGIN).lerp(px(Hex::new(-3, 0)), step as f32 / 40.0);
@@ -1002,7 +1003,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 .sim
                 .glyphs
                 .push(Some(Glyph::new(GlyphKind::Bonder, FOCUS, 0)));
-            world.focus = Some(Focus::Pick(vec![Id::Glyph(0)]));
+            world.pick(vec![Id::Glyph(0)]);
             for frame in [20, 32, 44, 56, 68, 80] {
                 script.extend(tap(frame, KeyD));
             }
@@ -1030,7 +1031,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 vec![Instr::Grab, Instr::Wait],
             ));
             world.sim = sim;
-            world.focus_tape(0);
+            world.edit().focus_tape(0);
         }
         "amber-chain-97" => {
             let forms = ["A0,0", "B0,0 B0,1 B0,2 0,0-0,1 0,1=0,2"]
@@ -1257,7 +1258,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 kind: BondKind::Single,
             });
             world.sim = sim;
-            world.focus_tape(0);
+            world.edit().focus_tape(0);
         }
         "heldeat" => {
             let (mut sim, _) = second_bond(&[Hex::new(0, 0)]);
@@ -1282,7 +1283,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 vec![Instr::Grab, Instr::Rot(Spin::Ccw), Instr::Drop, Instr::Wait],
             ));
             world.sim = sim;
-            world.focus_tape(0);
+            world.edit().focus_tape(0);
         }
         "heldout" => {
             let mut sim = Sim::empty();
@@ -1308,7 +1309,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             arm.holding = true;
             sim.arms.push(arm);
             world.sim = sim;
-            world.focus_tape(0);
+            world.edit().focus_tape(0);
         }
         "caught" => {
             let mut sim = Sim::empty();
@@ -1331,7 +1332,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 ],
             ));
             world.sim = sim;
-            world.focus_tape(1);
+            world.edit().focus_tape(1);
         }
         "grabnothing" => {
             let mut sim = Sim::empty();
@@ -1352,7 +1353,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 vec![Instr::Grab, Instr::Rot(Spin::Cw), Instr::Drop, Instr::Wait],
             ));
             world.sim = sim;
-            world.focus_tape(0);
+            world.edit().focus_tape(0);
         }
         "dropfirst" | "grabfirst" => {
             let mut sim = Sim::empty();
@@ -1379,12 +1380,12 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 vec![grabber, dropper]
             };
             world.sim = sim;
-            world.focus_tape(usize::from(dropper_first));
+            world.edit().focus_tape(usize::from(dropper_first));
         }
         other => panic!("unknown scene {other}"),
     }
     world.sim = world.sim.replay(ticks);
-    world.viewer.prev = world.sim.clone();
+    world.edit().reset_interpolation();
     let typed = typed(&keys);
     let warm = typed
         .last()

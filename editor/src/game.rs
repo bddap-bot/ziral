@@ -2,13 +2,12 @@
 
 use crate::card::Play;
 use crate::cue::{Action, ActionCue};
-use crate::edit::{Editor, Pinned, Pose, TurnTarget, Viewer};
+use crate::edit::{Editor, Pinned, Viewer};
 use crate::geometry::{HEX, Viewport, aperture, hex_at, px, zoomed};
-use crate::motion::Frame;
 use bevy_ecs::resource::Resource;
 use bevy_input::keyboard::KeyCode;
 use bevy_math::Vec2;
-use ziral_sim::sim::{self, Hex, Id, Item, Sim};
+use ziral_sim::sim::{self, Hex, Sim};
 
 /// One simulation and the state of whoever views it.
 #[derive(Debug)]
@@ -88,6 +87,15 @@ impl PortalView {
     }
 }
 
+/// A change of focus across a portal. Recordings store the destination
+/// as the portal index on entry and null on exit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum Crossing {
+    Enter(usize),
+    Exit,
+}
+
 /// Which world is on screen.
 #[derive(Debug)]
 pub enum Location {
@@ -101,8 +109,8 @@ pub struct Game {
     pub overworld: World,
     pub location: Location,
     crossing: [f32; 2],
-    pub cue: Option<bool>,
-    pub camera_changes: Vec<(Hex, PortalView, bool)>,
+    pub cue: Option<Crossing>,
+    pub camera_changes: Vec<(Hex, PortalView, Crossing)>,
     pins: std::collections::BTreeMap<usize, (Vec<Pinned>, Vec<Play>, u64)>,
 }
 
@@ -142,7 +150,7 @@ impl Game {
             changes.push((
                 self.overworld.sim.portals[portal].as_ref().unwrap().at,
                 PortalView::of(self.sim()),
-                false,
+                Crossing::Exit,
             ));
         }
         changes.append(&mut next.camera_changes);
@@ -157,12 +165,13 @@ impl Game {
             self.actions.push(cue);
         }
     }
-    pub fn enter(&mut self, portal: Option<usize>) -> bool {
+    /// Returns false without changing focus for an invalid destination or active drag.
+    pub fn cross(&mut self, destination: Crossing) -> bool {
         if self.holding() || self.card_drag.is_some() {
             return false;
         }
-        match (&self.location, portal) {
-            (Location::Overworld, Some(index))
+        match (&self.location, destination) {
+            (Location::Overworld, Crossing::Enter(index))
                 if self
                     .overworld
                     .sim
@@ -173,7 +182,7 @@ impl Game {
                 self.camera_changes.push((
                     self.overworld.sim.portals[index].as_ref().unwrap().at,
                     PortalView::of(&self.portal(index).sim),
-                    true,
+                    destination,
                 ));
                 let mut viewer = Viewer::new(&self.portal(index).sim);
                 viewer.running = false;
@@ -187,11 +196,11 @@ impl Game {
                     viewer: Box::new(viewer),
                 };
             }
-            (Location::Interior { portal, .. }, None) => {
+            (Location::Interior { portal, .. }, Crossing::Exit) => {
                 self.camera_changes.push((
                     self.overworld.sim.portals[*portal].as_ref().unwrap().at,
                     PortalView::of(&self.portal(*portal).sim),
-                    false,
+                    destination,
                 ));
                 let cards = (
                     self.pinned.clone(),
@@ -206,18 +215,18 @@ impl Game {
             }
             _ => return false,
         }
-        let direction = usize::from(portal.is_some());
+        let direction = usize::from(matches!(destination, Crossing::Enter(_)));
         if self.crossing[direction] == 0.0 {
-            self.cue = Some(portal.is_some());
+            self.cue = Some(destination);
             self.crossing[direction] = 0.25;
         }
         true
     }
 
     pub fn state(&self) -> Sim {
-        let mut sim = self.overworld.snapshot();
+        let mut sim = self.overworld.view().snapshot();
         if let Location::Interior { portal, .. } = self.location {
-            sim.portals[portal].as_mut().unwrap().sim = self.snapshot();
+            sim.portals[portal].as_mut().unwrap().sim = self.view().snapshot();
         }
         sim
     }
@@ -241,7 +250,7 @@ impl Game {
         self.overworld.sim.portals[index].as_ref().unwrap()
     }
 
-    pub(crate) fn crossing(&self, viewport: &Viewport, focus: Vec2) -> Option<Option<usize>> {
+    pub(crate) fn crossing(&self, viewport: &Viewport, focus: Vec2) -> Option<Crossing> {
         if self.holding() || self.card_drag.is_some() {
             return None;
         }
@@ -252,11 +261,11 @@ impl Game {
                 .portals
                 .iter()
                 .position(|portal| portal.as_ref().is_some_and(|p| p.at == hex_at(focus)))
-                .map(Some),
+                .map(Crossing::Enter),
             Location::Interior { portal, .. } => (viewport.span()
                 * PortalView::of(&self.portal(portal).sim).scale()
                 > PortalView::hop())
-            .then_some(None),
+            .then_some(Crossing::Exit),
             _ => None,
         }
     }
@@ -267,13 +276,13 @@ impl Game {
         screen: Vec2,
         notches: f32,
         crossable: bool,
-    ) -> Option<Option<usize>> {
+    ) -> Option<Crossing> {
         let mut next = viewport.clone();
         next.scroll(screen, notches);
         let inward = notches > 0.0;
         let crossing = self
             .crossing(&next, next.world(screen))
-            .filter(|to| crossable && to.is_some() == inward);
+            .filter(|to| crossable && matches!(to, Crossing::Enter(_)) == inward);
         if crossing.is_some() || !inward || next.span() > PortalView::hop() {
             *viewport = next;
         }
@@ -282,7 +291,7 @@ impl Game {
 
     pub fn reframe(&mut self, viewport: &mut Viewport) {
         for (at, fit, entering) in self.camera_changes.drain(..) {
-            if entering {
+            if let Crossing::Enter(_) = entering {
                 fit.enter(at, viewport);
             } else {
                 fit.exit(at, viewport);
@@ -324,13 +333,16 @@ impl WorldAccess for Game {
             },
         }
     }
+}
 
-    fn advance(&mut self, dt: f32) {
+impl Game {
+    /// Advances the overworld clock and any playing interior preview.
+    pub fn advance(&mut self, dt: f32) {
         for remaining in &mut self.crossing {
             *remaining = (*remaining - dt).max(0.0);
         }
         self.overworld.running = true;
-        self.overworld.advance(dt);
+        self.overworld.edit().advance(dt);
         if self.inside() {
             self.overworld.score = None;
             let mut editor = self.edit();
@@ -341,7 +353,8 @@ impl WorldAccess for Game {
         }
     }
 
-    fn key(&mut self, key: KeyCode, shift: bool) {
+    /// Applies a shortcut, restricting playback controls to portal previews.
+    pub fn key(&mut self, key: KeyCode, shift: bool) {
         if matches!(key, KeyCode::Space | KeyCode::KeyG | KeyCode::KeyS)
             && (!self.inside() || self.has_rollback())
         {
@@ -373,154 +386,14 @@ impl std::ops::DerefMut for World {
     }
 }
 
-/// The editing commands of [`Editor`], for whatever holds the world being edited.
+/// Borrows the active simulation and viewer together for editing.
 pub trait WorldAccess: std::ops::DerefMut<Target = Viewer> + Sized {
     fn new(sim: Sim) -> Self;
     fn sim(&self) -> &Sim;
     fn view(&self) -> Editor<'_, &Sim, &Viewer>;
     fn edit(&mut self) -> Editor<'_, &mut Sim, &mut Viewer>;
     fn shown(&self) -> &Sim {
-        self.ghost.as_ref().unwrap_or(self.sim())
-    }
-
-    fn advance(&mut self, dt: f32) {
-        self.edit().advance(dt)
-    }
-
-    fn pin_world(&mut self, item: Item, anchor: Vec2) -> u64 {
-        self.edit().pin_world(item, anchor)
-    }
-
-    fn card_at(&self, pointer: Vec2, viewport: &Viewport) -> Option<u64> {
-        self.view().card_at(pointer, viewport)
-    }
-
-    fn unpin(&mut self, id: u64) {
-        self.edit().unpin(id)
-    }
-
-    fn lift_inventory(&mut self, item: Item) {
-        self.edit().lift_inventory(item)
-    }
-
-    fn set_cap(&mut self, item: Item, notches: i32) {
-        self.edit().set_cap(item, notches)
-    }
-
-    fn refill(&mut self) {
-        self.edit().refill()
-    }
-
-    fn ghosts(&self) -> u64 {
-        self.view().ghosts()
-    }
-
-    fn step(&mut self) {
-        self.edit().step()
-    }
-
-    fn resim(&mut self, n: u64) {
-        self.edit().resim(n)
-    }
-
-    fn phase(&self) -> f32 {
-        self.view().phase()
-    }
-
-    fn turn_phase(&self) -> f32 {
-        self.view().turn_phase()
-    }
-
-    fn board_phase(&self) -> f32 {
-        self.view().board_phase()
-    }
-
-    fn facing_poses(&self, target: TurnTarget, centre: Vec2) -> Vec<Pose> {
-        self.view().facing_poses(target, centre)
-    }
-
-    fn board_turn_pose(&self) -> Option<Pose> {
-        self.view().board_turn_pose()
-    }
-
-    fn holding(&self) -> bool {
-        self.view().holding()
-    }
-
-    fn has_rollback(&self) -> bool {
-        self.view().has_rollback()
-    }
-
-    fn snapshot(&self) -> Sim {
-        self.view().snapshot()
-    }
-
-    fn focus_tape(&mut self, arm: usize) {
-        self.edit().focus_tape(arm)
-    }
-
-    fn pick(&mut self, ids: Vec<Id>) {
-        self.edit().pick(ids)
-    }
-
-    fn picks(&self, id: Id) -> bool {
-        self.view().picks(id)
-    }
-
-    fn dir(&self, id: Id) -> usize {
-        self.view().dir(id)
-    }
-
-    fn anchor(&self, id: Id) -> Hex {
-        self.view().anchor(id)
-    }
-
-    fn cells(&self, id: Id) -> Vec<Hex> {
-        self.view().cells(id)
-    }
-
-    fn hit(&self, point: Vec2, frame: &Frame) -> Option<Id> {
-        self.view().hit(point, frame)
-    }
-
-    fn target_item(&self, point: Vec2, frame: &Frame) -> Option<Item> {
-        self.view().target_item(point, frame)
-    }
-
-    fn set_hover(&mut self, item: Option<Item>) {
-        self.edit().set_hover(item)
-    }
-
-    fn marquee(&self, a: Vec2, b: Vec2) -> Vec<Id> {
-        self.view().marquee(a, b)
-    }
-
-    fn delete(&mut self, ids: &[Id]) {
-        self.edit().delete(ids)
-    }
-
-    fn copy(&self, ids: &[Id]) -> Option<String> {
-        self.view().copy(ids)
-    }
-
-    fn paste_text(&mut self, text: &str) -> bool {
-        self.edit().paste_text(text)
-    }
-
-    fn lift(&mut self, set: Sim) {
-        self.edit().lift(set)
-    }
-
-    fn release(&mut self, at: Option<Hex>) {
-        self.edit().release(at)
-    }
-
-    fn place(&mut self, at: Option<Hex>) {
-        self.edit().place(at)
-    }
-
-    fn key(&mut self, key: KeyCode, shift: bool) {
-        self.edit().key(key, shift)
+        self.displayed(self.sim())
     }
 }
 

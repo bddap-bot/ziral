@@ -34,7 +34,7 @@ impl Surface {
 
 pub(crate) fn target(world: &impl WorldAccess, point: Vec2) -> Option<Id> {
     let frame = Frame::between(&world.prev, world.shown(), world.phase());
-    world.hit(point, &frame)
+    world.view().hit(point, &frame)
 }
 
 impl Gestures {

@@ -131,12 +131,12 @@ mod tests {
         let mut state = world.state();
         state.glyphs[0].as_mut().unwrap().at = Hex::new(-8, 1);
         Input::Restore(Box::new(state.clone())).apply(&mut world);
-        assert!(world.actions.is_empty());
+        assert!(world.actions().is_empty());
         Input::Import(Box::new(state.clone())).apply(&mut world);
-        assert!(world.actions.is_empty());
+        assert!(world.actions().is_empty());
         Input::Import(Box::new(sim::start())).apply(&mut world);
         assert_eq!(
-            world.actions,
+            world.actions(),
             [sound::ActionCue::of(sound::Action::Edit, &sim::start())]
         );
     }
@@ -178,7 +178,7 @@ mod tests {
         assert_eq!(record.inputs[1].1, Input::Pointer(pointer));
         assert_eq!(record.inputs[4].1, Input::Pointer(next));
         assert_eq!(record.inputs[5], (f64::from(0.025f32) * 2.0, key));
-        assert!(world.running);
+        assert!(world.running());
     }
 }
 

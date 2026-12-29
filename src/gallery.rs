@@ -22,8 +22,8 @@ struct Scene {
 fn scenes() -> Vec<Scene> {
     let empty = || {
         let mut world = World::new(Sim::empty());
-        world.period = f32::INFINITY;
-        world.pointer = None;
+        world.set_period(f32::INFINITY);
+        world.set_pointer(None);
         world
     };
     let mut scenes = vec![Scene {
@@ -37,7 +37,7 @@ fn scenes() -> Vec<Scene> {
     let materials = glazes.sim.clone();
     glazes.sim = Sim::empty();
     glazes.sim.place(&materials, Hex::new(0, 2));
-    glazes.prev = glazes.sim.clone();
+    glazes.edit().reset_interpolation();
     scenes.push(Scene {
         name: "glazes".into(),
         world: glazes,
@@ -50,7 +50,7 @@ fn scenes() -> Vec<Scene> {
             pos: Hex::new(i as i32 * 2 - 2, -1),
         });
     }
-    atoms.prev = atoms.sim.clone();
+    atoms.edit().reset_interpolation();
     scenes.push(Scene {
         name: "atoms".into(),
         world: atoms,
@@ -59,7 +59,7 @@ fn scenes() -> Vec<Scene> {
     let mut hover = empty();
     let machine = Machine::Glyph(GlyphKind::Bonder);
     hover.edit().set_hover(Some(Item::Machine(machine)));
-    hover.play = Some(Play::at(machine, 0));
+    hover.set_play(Play::at(machine, 0));
     scenes.push(Scene {
         name: "hover".into(),
         world: hover,
@@ -93,7 +93,7 @@ fn scenes() -> Vec<Scene> {
             output.step();
             world.sim.place(&output, Hex::new(3, 0));
         }
-        world.prev = world.sim.clone();
+        world.edit().reset_interpolation();
         scenes.push(Scene {
             name: look::name(machine).into(),
             world,
@@ -101,14 +101,14 @@ fn scenes() -> Vec<Scene> {
         });
     }
     let mut arm = empty();
-    arm.period = TICK_MS / 1000.0;
+    arm.set_period(TICK_MS / 1000.0);
     arm.sim.arms.push(Arm::new(
         ArmLength::One,
         ORIGIN,
         0,
         vec![Instr::Rot(Spin::Ccw), Instr::Wait, Instr::Wait],
     ));
-    arm.prev = arm.sim.clone();
+    arm.edit().reset_interpolation();
     scenes.push(Scene {
         name: "swing".into(),
         world: arm,
@@ -117,14 +117,14 @@ fn scenes() -> Vec<Scene> {
     for ghost in [false, true] {
         let mut world = empty();
         world.sim = sim::fixture(Machine::Glyph(GlyphKind::Bonder)).sim;
-        world.prev = world.sim.clone();
+        world.edit().reset_interpolation();
         if ghost {
             world.edit().resim(10);
         } else {
             for _ in 0..10 {
                 world.edit().step();
             }
-            world.prev = world.sim.clone();
+            world.edit().reset_interpolation();
         }
         scenes.push(Scene {
             name: if ghost { "ghost" } else { "live" }.into(),
@@ -189,9 +189,9 @@ fn advance(
                 image.color = Color::WHITE;
             }
             *world = Game::from_world(scene.world);
-            capture.period = world.period;
-            world.period = f32::INFINITY;
-            world.running = false;
+            capture.period = world.period();
+            world.set_period(f32::INFINITY);
+            world.set_running(false);
             if scene.name == "glazes" {
                 for (i, glaze) in Glaze::ALL.into_iter().enumerate() {
                     commands.spawn((
@@ -211,9 +211,9 @@ fn advance(
     }
     capture.frame += 1;
     if capture.frame == 24 {
-        world.period = capture.period;
-        world.running = true;
-        world.since = 0.0;
+        world.set_period(capture.period);
+        world.set_running(true);
+        world.restart_motion();
     }
 }
 

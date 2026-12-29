@@ -41,7 +41,7 @@ pub fn drag(w: &mut World, from: Hex, to: Hex) {
     let mut gesture = w.press(px(from), px(from));
     w.drag(&mut gesture, px(from) + Vec2::new(DRAG_PX * 2.0, 0.0));
     w.pointer = Some(px(to));
-    w.release(Some(to));
+    w.edit().release(Some(to));
 }
 
 pub fn bonder(at: Hex, dir: usize) -> Glyph {
@@ -153,12 +153,12 @@ pub fn copied() -> (World, String) {
     w.running = false;
     let ids = [Id::Glyph(0), Id::Glyph(1), Id::Arm(0)];
     w.pick(ids.to_vec());
-    let text = w.copy(&ids).unwrap();
+    let text = w.view().copy(&ids).unwrap();
     (w, text)
 }
 
 pub fn pasted(w: &mut World, text: &str, at: Hex) {
-    assert!(w.paste_text(text));
+    assert!(w.edit().paste_text(text));
     w.press(px(at), px(at));
 }
 

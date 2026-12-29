@@ -102,10 +102,10 @@ pub(super) fn summarize(record: &Record) -> Value {
     let mut paused = 0.0;
     for (at, input) in &record.inputs {
         if let Input::Frame(dt) = input {
-            if world.inside() && !world.running {
+            if world.inside() && !world.running() {
                 paused += f64::from(*dt);
             }
-            if let Some(item) = world.hover {
+            if let Some(item) = world.hover() {
                 if let Some((_, seconds)) = dwell.iter_mut().find(|(other, _)| *other == item) {
                     *seconds += f64::from(*dt);
                 } else {
@@ -126,17 +126,17 @@ pub(super) fn summarize(record: &Record) -> Value {
         }
         let old_count = world.sim().arms.len();
         let old_machines = old_count + world.sim().glyphs.iter().flatten().count();
-        let picked = world.focus.as_ref().map_or(Vec::new(), Focus::picked);
+        let picked = world.focus().as_ref().map_or(Vec::new(), Focus::picked);
         let inventory = matches!(
-            world.focus,
+            world.focus(),
             Some(Focus::Hold {
                 back: Back::Inventory,
                 ..
             })
         );
         let tape = if matches!(input, Input::Key(..)) {
-            if let Some(Focus::Tape { arm, .. }) = world.focus {
-                Some((arm, world.sim().arms[arm].tape.clone()))
+            if let Some(Focus::Tape { arm, .. }) = world.focus() {
+                Some((*arm, world.sim().arms[*arm].tape.clone()))
             } else {
                 None
             }
@@ -173,7 +173,7 @@ pub(super) fn summarize(record: &Record) -> Value {
             held_ids = None;
         } else {
             let holding = matches!(
-                world.focus,
+                world.focus(),
                 Some(Focus::Hold {
                     back: Back::Pick { .. },
                     ..
@@ -223,7 +223,7 @@ pub(super) fn summarize(record: &Record) -> Value {
             input,
             Input::Import(_) | Input::Restore(_) | Input::Focus(_)
         ) && world.overworld.sim.tick > real_tick
-            && let Some(events) = world.overworld.events.last()
+            && let Some(events) = world.overworld.events().last()
         {
             for event in &events.events {
                 match event {
@@ -332,7 +332,7 @@ mod tests {
         let mut session = Session::new(&world.state());
         session.send(&mut world, Input::Key(KeyCode::Space, false));
         session.send(&mut world, Input::Frame(5.0));
-        world.refused = Some(Refused {
+        world.set_refused(Refused {
             at: sim::ORIGIN,
             short: Vec::new(),
         });
@@ -521,7 +521,10 @@ mod tests {
         world.overworld.sim.receive(sim::Item::Token(Instr::Grab));
         world.overworld.sim.portals[0].as_mut().unwrap().sim = initial;
         let mut session = Session::new(&world.state());
-        session.send(&mut world, Input::Focus(Some(0)));
+        session.send(
+            &mut world,
+            Input::Focus(ziral_editor::game::Crossing::Enter(0)),
+        );
         session.send(&mut world, Input::Key(KeyCode::KeyG, false));
         session.send(&mut world, Input::Tape { arm: 0, cursor: 0 });
         let grab = ziral_editor::keys::KEYS

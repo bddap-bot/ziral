@@ -85,6 +85,9 @@ opt-level = 3
 debug-assertions = true
 overflow-checks = true
 
+[profile.test.package.ziral-editor]
+opt-level = 0
+
 [patch.crates-io]
 bevy_render = { path = "vendor/bevy_render" }
 bevy_core_pipeline = { path = "vendor/bevy_core_pipeline" }

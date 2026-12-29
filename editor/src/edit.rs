@@ -1,10 +1,10 @@
 //! What the player has in hand and the commands that change it.
 
-use crate::card::{CARD_BORDER_PX, ItemTarget, Play, card_item, card_size, card_target};
+use crate::card::{ItemTarget, card_size, card_target};
 use crate::cue::{Action, ActionCue};
 use crate::geometry::{ATOM_RADIUS, MICRO_SCALE, Viewport, facing, hex_at, px, spin_angle, sweep};
 use crate::keys::instr_of;
-use crate::motion::{Frame, MOTION, TICK_MS, TURN_MOTION, TWIST, phase};
+use crate::motion::{Frame, TICK_MS, TWIST};
 use bevy_input::keyboard::KeyCode;
 use bevy_input::mouse::MouseButton;
 use bevy_math::Vec2;
@@ -238,68 +238,8 @@ pub enum ClipboardRequest {
     Write(String),
 }
 
-/// Everything about looking at and editing one simulation that is not part of it.
-///
-/// `ghost` is a preview some ticks ahead of the simulation; while it
-/// exists, arms and atoms cannot be placed, and arms, atoms and portals cannot be deleted.
-#[derive(Debug)]
-pub struct Viewer {
-    pub prev: Sim,
-    pub ghost: Option<Sim>,
-    pub since: f32,
-    pub period: f32,
-    pub motion: f32,
-    pub running: bool,
-    pub focus: Option<Focus>,
-    pub down: Option<Press>,
-    pub pointer: Option<Vec2>,
-    pub over_ui: bool,
-    pub hover: Option<Item>,
-    pub palette_hover: Option<Item>,
-    pub play: Option<Play>,
-    pub pinned: Vec<Pinned>,
-    pub pinned_play: Vec<Play>,
-    pub(crate) next_card: u64,
-    pub card_drag: Option<CardDrag>,
-    pub events: Vec<sim::TickEvents>,
-    pub score: Option<sim::TickEvents>,
-    pub actions: Vec<ActionCue>,
-    pub responses: Vec<(sim::TickEvent, f32)>,
-    pub refused: Option<Refused>,
-    pub(crate) turn: Option<FacingTween>,
-    pub clipboard: Option<ClipboardRequest>,
-}
-
-impl Viewer {
-    pub fn new(sim: &Sim) -> Self {
-        Viewer {
-            prev: sim.clone(),
-            ghost: None,
-            since: 0.0,
-            period: TICK_MS / 1000.0,
-            motion: MOTION,
-            running: true,
-            focus: None,
-            down: None,
-            pointer: None,
-            over_ui: false,
-            hover: None,
-            palette_hover: None,
-            play: None,
-            pinned: Vec::new(),
-            pinned_play: Vec::new(),
-            next_card: 0,
-            card_drag: None,
-            events: Vec::new(),
-            score: None,
-            actions: Vec::new(),
-            responses: Vec::new(),
-            refused: None,
-            turn: None,
-            clipboard: None,
-        }
-    }
-}
+mod viewer;
+pub use viewer::Viewer;
 
 /// One simulation with its viewer, borrowed to read or to edit.
 ///
@@ -335,31 +275,6 @@ impl<S: std::ops::Deref<Target = Sim>, V: std::ops::Deref<Target = Viewer>> Edit
         }
     }
 
-    pub fn card_at(&self, pointer: Vec2, viewport: &Viewport) -> Option<u64> {
-        let covers = |card: &Pinned| {
-            let (at, size) = card.screen_rect(viewport);
-            let rim = Vec2::splat(CARD_BORDER_PX);
-            pointer.cmpge(at - rim).all() && pointer.cmple(at + size + rim).all()
-        };
-        let focused = match self.focus {
-            Some(Focus::Card(id)) => Some(id),
-            _ => None,
-        };
-        focused
-            .filter(|id| {
-                self.pinned
-                    .iter()
-                    .any(|card| card.id == *id && covers(card))
-            })
-            .or_else(|| {
-                self.pinned
-                    .iter()
-                    .rev()
-                    .find(|card| covers(card))
-                    .map(|card| card.id)
-            })
-    }
-
     pub fn item_target(
         &self,
         pointer: Vec2,
@@ -386,7 +301,7 @@ impl<S: std::ops::Deref<Target = Sim>, V: std::ops::Deref<Target = Viewer>> Edit
     }
 
     fn shown(&self) -> &Sim {
-        self.ghost.as_ref().unwrap_or(&self.sim)
+        self.displayed(&self.sim)
     }
 
     pub fn ghosts(&self) -> u64 {
@@ -395,21 +310,6 @@ impl<S: std::ops::Deref<Target = Sim>, V: std::ops::Deref<Target = Viewer>> Edit
 
     fn editable(&self, moves: bool) -> bool {
         !moves || self.ghost.is_none()
-    }
-
-    pub fn phase(&self) -> f32 {
-        phase(self.since, self.period, self.motion)
-    }
-
-    pub fn turn_phase(&self) -> f32 {
-        phase(self.since, self.period, TURN_MOTION)
-    }
-
-    pub fn board_phase(&self) -> f32 {
-        self.turn.as_ref().and_then(|turn| turn.resume).map_or_else(
-            || self.phase(),
-            |since| phase(since, self.period, self.motion),
-        )
     }
 
     fn resting_poses(&self, target: TurnTarget, centre: Vec2) -> Vec<Pose> {
@@ -476,20 +376,6 @@ impl<S: std::ops::Deref<Target = Sim>, V: std::ops::Deref<Target = Viewer>> Edit
             .next()
     }
 
-    pub fn holding(&self) -> bool {
-        matches!(self.focus, Some(Focus::Hold { .. }))
-    }
-
-    pub fn has_rollback(&self) -> bool {
-        matches!(
-            self.focus,
-            Some(Focus::Hold {
-                back: Back::Pick { .. },
-                ..
-            })
-        )
-    }
-
     pub fn snapshot(&self) -> Sim {
         match &self.focus {
             Some(Focus::Hold {
@@ -498,10 +384,6 @@ impl<S: std::ops::Deref<Target = Sim>, V: std::ops::Deref<Target = Viewer>> Edit
             }) => (**sim).clone(),
             _ => self.sim.clone(),
         }
-    }
-
-    pub fn picks(&self, id: Id) -> bool {
-        self.focus.as_ref().is_some_and(|f| f.picks(id))
     }
 
     fn glyph(&self, i: usize) -> Glyph {
@@ -701,7 +583,7 @@ impl<S: std::ops::DerefMut<Target = Sim>, V: std::ops::DerefMut<Target = Viewer>
             *elapsed < TICK_MS / 1000.0
         });
         if !self.has_rollback() || self.turn.is_some() {
-            self.since = (self.since + dt).min(self.period);
+            self.elapse(dt);
         }
         if self.turn.is_some() && self.turn_phase() >= 1.0 {
             self.end_turn();
@@ -713,76 +595,6 @@ impl<S: std::ops::DerefMut<Target = Sim>, V: std::ops::DerefMut<Target = Viewer>
         for play in &mut self.pinned_play {
             play.advance(dt, period);
         }
-    }
-
-    pub fn pin_world(&mut self, item: Item, anchor: Vec2) -> u64 {
-        let item = card_item(item);
-        let id = self.next_card;
-        self.next_card += 1;
-        if let Item::Machine(machine) = item
-            && self.pinned_play.iter().all(|play| play.machine != machine)
-        {
-            self.pinned_play.push(Play::at(machine, 0));
-        }
-        self.pinned.push(Pinned {
-            id,
-            item,
-            anchor,
-            scale: 1.0,
-        });
-        self.focus = Some(Focus::Card(id));
-        id
-    }
-
-    pub(crate) fn pin_at(&mut self, item: Item, at: Vec2, button: MouseButton) {
-        if self.holding() || self.down.is_some() {
-            return;
-        }
-        let id = self.pin_world(item, at);
-        self.card_drag = Some(CardDrag::New { id, button });
-    }
-
-    pub(crate) fn card_press(&mut self, id: u64, button: MouseButton) {
-        if self.holding() || self.down.is_some() || self.card_drag.is_some() {
-            return;
-        }
-        if self.pinned.iter().all(|card| card.id != id) {
-            return;
-        }
-        self.focus = Some(Focus::Card(id));
-        self.card_drag = Some(CardDrag::Move {
-            id,
-            moved: false,
-            button,
-        });
-    }
-
-    pub(crate) fn move_card(&mut self, anchor: Vec2) {
-        let Some(drag) = self.card_drag else { return };
-        let id = match drag {
-            CardDrag::Move { id, .. } | CardDrag::New { id, .. } => id,
-        };
-        let Some(card) = self.pinned.iter_mut().find(|card| card.id == id) else {
-            self.card_drag = None;
-            return;
-        };
-        card.anchor = anchor;
-        if let Some(CardDrag::Move { moved, .. }) = &mut self.card_drag {
-            *moved = true;
-        }
-    }
-
-    pub fn unpin(&mut self, id: u64) {
-        self.pinned.retain(|card| card.id != id);
-        let viewer = &mut *self.viewer;
-        viewer.pinned_play.retain(|play| {
-            viewer
-                .pinned
-                .iter()
-                .any(|card| card.item == Item::Machine(play.machine))
-        });
-        self.card_drag = None;
-        self.focus = None;
     }
 
     pub fn lift_inventory(&mut self, item: Item) {
@@ -823,6 +635,11 @@ impl<S: std::ops::DerefMut<Target = Sim>, V: std::ops::DerefMut<Target = Viewer>
                 self.focus = None;
             }
         }
+    }
+
+    /// Snap the previous frame to the current layout after staging a scene.
+    pub fn reset_interpolation(&mut self) {
+        self.viewer.prev = self.sim.clone();
     }
 
     pub fn step(&mut self) {
@@ -920,23 +737,6 @@ impl<S: std::ops::DerefMut<Target = Sim>, V: std::ops::DerefMut<Target = Viewer>
         }
         let cursor = self.shown().arms[arm].tape.len();
         self.focus = Some(Focus::Tape { arm, cursor });
-    }
-
-    pub fn pick(&mut self, ids: Vec<Id>) {
-        self.focus = (!ids.is_empty()).then_some(Focus::Pick(ids));
-    }
-
-    pub fn set_hover(&mut self, item: Option<Item>) {
-        let item = item.map(card_item);
-        if self.hover == item {
-            return;
-        }
-        self.hover = item;
-        self.play = match item {
-            Some(Item::Machine(machine)) => Some(Play::at(machine, 0)),
-            Some(Item::Token(_)) | None => None,
-            Some(Item::Atom(_)) => unreachable!("an atom resolves to its route before hover"),
-        };
     }
 
     fn set_pose(&mut self, id: Id, at: Hex, dir: usize) {

@@ -1,7 +1,7 @@
 //! The inputs of a session, which replay to the same game.
 
 use crate::edit::{CardDrag, Focus};
-use crate::game::{Game, WorldAccess};
+use crate::game::{Crossing, Game, WorldAccess};
 use crate::geometry::Viewport;
 use crate::save;
 use bevy_input::keyboard::KeyCode;
@@ -54,7 +54,7 @@ pub enum Input {
     Button(MouseButton, bool),
     KeyUp(KeyCode),
     Refill,
-    Focus(Option<usize>),
+    Focus(Crossing),
     Restore(Box<Sim>),
 }
 
@@ -67,15 +67,14 @@ impl Input {
                 world.advance(*dt);
             }
             Self::Pointer(p) => {
-                world.pointer = p.world;
-                world.over_ui = p.panel;
+                world.track_pointer(p.world, p.panel);
             }
             Self::Press { point, target } => world.edit().press_target(*point, *target),
             Self::Drag => world.edit().begin_drag(),
-            Self::Release(cell) => world.release(*cell),
-            Self::Inventory(item) => world.lift_inventory(*item),
+            Self::Release(cell) => world.edit().release(*cell),
+            Self::Inventory(item) => world.edit().lift_inventory(*item),
             Self::Tape { arm, cursor } => {
-                world.focus_tape(*arm);
+                world.edit().focus_tape(*arm);
                 if let Some(Focus::Tape { cursor: at, .. }) = &mut world.focus {
                     *at = *cursor;
                 }
@@ -83,10 +82,10 @@ impl Input {
             Self::Key(key, shift) => world.key(*key, *shift),
             Self::Hover(item) => world.set_hover(*item),
             Self::Palette(item) => world.palette_hover = *item,
-            Self::Cap(item, n) => world.set_cap(*item, *n),
-            Self::Pin(item, at, button) => world.edit().pin_at(*item, *at, *button),
-            Self::Card(id, _, button) => world.edit().card_press(*id, *button),
-            Self::MoveCard(at) => world.edit().move_card(*at),
+            Self::Cap(item, n) => world.edit().set_cap(*item, *n),
+            Self::Pin(item, at, button) => world.pin_at(*item, *at, *button),
+            Self::Card(id, _, button) => world.card_press(*id, *button),
+            Self::MoveCard(at) => world.move_card(*at),
             Self::EndCard(panel) => {
                 if let Some(CardDrag::New { id, .. }) = world.card_drag.take()
                     && *panel
@@ -100,12 +99,12 @@ impl Input {
                 }
             }
             Self::Import(sim) => world.restore(*sim.clone()),
-            Self::Paste(sim) => world.lift(*sim.clone()),
+            Self::Paste(sim) => world.edit().lift(*sim.clone()),
             Self::Focus(portal) => {
-                world.enter(*portal);
+                world.cross(*portal);
             }
             Self::Restore(sim) => world.replace_with(Game::new(*sim.clone())),
-            Self::Refill => world.refill(),
+            Self::Refill => world.edit().refill(),
             Self::Wheel(..) | Self::Button(..) | Self::KeyUp(_) => {}
         }
     }

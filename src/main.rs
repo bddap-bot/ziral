@@ -44,7 +44,7 @@ use ziral_editor::card::{
 use ziral_editor::edit::{
     ClipboardRequest, DRAG_PX, Focus, Pose, Press, Refused, TurnTarget, fresh,
 };
-use ziral_editor::game::{Game, Location, PortalView, World, WorldAccess};
+use ziral_editor::game::{Crossing, Game, Location, PortalView, World, WorldAccess};
 use ziral_editor::geometry::{
     ATOM_RADIUS, HEX, MICRO_SCALE, OPENING, Opening, Quad, Viewport, aperture, hex_at, px, quad,
 };
@@ -210,10 +210,10 @@ static PASTED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 fn clipboard_paste(mut world: ResMut<Game>, mut session: ResMut<session::Session>) {
     if session.replaying() {
-        world.clipboard = None;
+        world.take_clipboard();
         return;
     }
-    if let Some(request) = world.clipboard.take() {
+    if let Some(request) = world.take_clipboard() {
         if let ClipboardRequest::Write(text) = request {
             clipboard(&text);
         } else {
@@ -270,7 +270,7 @@ fn consume_inventory_fragment(world: &mut World, fragment: &str, clear: impl FnO
     if fragment != INVENTORY_TOKEN {
         return;
     }
-    world.refill();
+    world.edit().refill();
     clear(fragment);
 }
 
@@ -549,9 +549,9 @@ fn play_sound(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&Transform, &Projection), With<IsDefaultUiCamera>>,
 ) {
-    let tick = world.score.take();
+    let tick = world.take_score();
     let cue = world.cue.take();
-    let actions = std::mem::take(&mut world.actions);
+    let actions = world.take_actions();
     let Some(mut bank) = bank.filter(|bank| bank.unlocked) else {
         return;
     };
@@ -564,7 +564,7 @@ fn play_sound(
         sound::play(&mut commands, &bank, &sound::score(&tick), (&view).into());
     }
     if let Some(entering) = cue {
-        let machine = Machine::Glyph(if entering {
+        let machine = Machine::Glyph(if matches!(entering, Crossing::Enter(_)) {
             GlyphKind::Source
         } else {
             GlyphKind::Bonder
@@ -693,7 +693,7 @@ fn refusal(
     let Some(viewport) = window_viewport(&window, transform, projection) else {
         return;
     };
-    let Some(refused) = &world.refused else {
+    let Some(refused) = world.refused() else {
         *vis = Visibility::Hidden;
         return;
     };
@@ -886,7 +886,7 @@ fn tally(
         let Some(count) = inventory.count(tally.item) else {
             continue;
         };
-        let cap = if world.palette_hover == Some(tally.item) {
+        let cap = if world.palette_hover() == Some(tally.item) {
             inventory.cap(tally.item).unwrap_or(0)
         } else {
             0
@@ -959,7 +959,7 @@ fn hover(
             .iter()
             .find(|(_, i)| **i != Interaction::None)
             .map(|(row, _)| row.0);
-        if item != world.palette_hover {
+        if item != world.palette_hover() {
             session.send(&mut world, session::Input::Palette(item));
         }
     }
@@ -1038,7 +1038,7 @@ fn card(
     let Some(viewport) = self::viewport(window, transform, projection) else {
         return;
     };
-    let hover = world.hover.map(|item| {
+    let hover = world.hover().map(|item| {
         let (column, transform) = column.into_inner();
         let size = card_size(item);
         let top_left = (transform.translation - column.size() / 2.0) / factor;
@@ -1054,12 +1054,12 @@ fn card(
         }
     });
     let pins: Vec<(u64, Placement)> = world
-        .pinned
+        .pinned()
         .iter()
         .enumerate()
         .map(|(index, card)| {
-            let focused = world.focus == Some(Focus::Card(card.id));
-            let rank = if focused { world.pinned.len() } else { index };
+            let focused = *world.focus() == Some(Focus::Card(card.id));
+            let rank = if focused { world.pinned().len() } else { index };
             let (at, size) = card.screen_rect(&viewport);
             let placed = Placement {
                 kind: CardCamera::Pin(card.id),
@@ -1126,7 +1126,7 @@ fn card(
         node.top = Val::Px(placed.at.y - CARD_BORDER_PX);
         node.width = Val::Px(size.x + 2.0 * CARD_BORDER_PX);
         node.height = Val::Px(size.y + 2.0 * CARD_BORDER_PX);
-        let focused = world.focus == Some(Focus::Card(shown.0));
+        let focused = *world.focus() == Some(Focus::Card(shown.0));
         *border = BorderColor::all(if focused { IVORY } else { brass(0.5) });
         z.0 = if focused { 3 } else { 2 };
     }
@@ -1387,7 +1387,7 @@ fn view(
     if !session.replaying() && scroll.delta != Vec2::ZERO {
         let screen = window.cursor_position();
         let point = screen.map(|c| viewport.world(c));
-        let panel = world.palette_hover.is_some()
+        let panel = world.palette_hover().is_some()
             || screen.is_some_and(|c| world.card_at(c, &viewport).is_some());
         session.pointer(
             &mut world,
@@ -1410,7 +1410,7 @@ fn view(
         MouseScrollUnit::Pixel => scroll.delta.y / 40.0,
     };
     if !session.replaying()
-        && let Some(item) = world.palette_hover
+        && let Some(item) = world.palette_hover()
         && notches.round() != 0.0
     {
         session.send(
@@ -1419,7 +1419,7 @@ fn view(
         );
     }
     if scroll.delta.y != 0.0
-        && (session.replaying() || world.palette_hover.is_none())
+        && (session.replaying() || world.palette_hover().is_none())
         && let Some(c) = window.cursor_position()
     {
         let card = if !session.replaying()
@@ -1440,7 +1440,7 @@ fn view(
         }
     }
     if buttons.just_pressed(MouseButton::Right) {
-        *right_pan = world.card_drag.is_none()
+        *right_pan = world.card_drag().is_none()
             && palette
                 .iter()
                 .all(|interaction| *interaction == Interaction::None)
@@ -1586,8 +1586,7 @@ fn edit(
         },
         force,
     );
-    world.pointer = point;
-    world.over_ui = over_ui;
+    world.track_pointer(point, over_ui);
     for button in buttons.get_just_pressed() {
         session.send(&mut world, session::Input::Button(*button, true));
     }
@@ -1616,15 +1615,16 @@ fn edit(
     let busy = force
         || buttons.get_pressed().next().is_some()
         || keys.get_pressed().next().is_some()
-        || world.down.is_some()
+        || world.down().is_some()
         || world.holding()
-        || world.card_drag.is_some();
+        || world.card_drag().is_some();
     let candidate = screen
         .zip(point)
         .filter(|_| !busy && !over_ui)
         .and_then(|(screen, point)| {
-            let frame = Frame::between(&world.prev, world.shown(), world.phase());
+            let frame = Frame::between(world.prev(), world.shown(), world.phase());
             world
+                .view()
                 .target_item(point, &frame)
                 .map(|item| (item, screen, point))
         });
@@ -1634,7 +1634,7 @@ fn edit(
     } else {
         target.map(|target| target.item).or(paused)
     };
-    if screen.is_some() && world.hover != item.map(card_item) {
+    if screen.is_some() && world.hover() != item.map(card_item) {
         let input = target
             .filter(|_| !busy)
             .map_or(session::Input::Hover(item), ItemTarget::hover);
@@ -1699,7 +1699,7 @@ fn persistence(
 
 fn tape_line(world: &impl WorldAccess, i: usize) -> TapeLine {
     let arm = &world.shown().arms[i];
-    let cursor = match &world.focus {
+    let cursor = match world.focus() {
         Some(Focus::Tape { arm, cursor }) if *arm == i => Some(*cursor),
         _ => None,
     };
@@ -1728,8 +1728,8 @@ fn tapes(
         return;
     };
     let (entity, mut marks) = marks.into_inner();
-    if marks.0 != world.ghosts() {
-        marks.0 = world.ghosts();
+    if marks.0 != world.view().ghosts() {
+        marks.0 = world.view().ghosts();
         commands
             .entity(entity)
             .despawn_children()
@@ -2994,10 +2994,10 @@ fn draw(
         depth: Depth::FLAT,
     };
     let board_phase = world.board_phase();
-    let mut f = Frame::between(&world.prev, world.shown(), board_phase);
-    f.responses = &world.responses;
+    let mut f = Frame::between(world.prev(), world.shown(), board_phase);
+    f.responses = world.responses();
     let events = world
-        .events
+        .events()
         .last()
         .map_or(&[][..], |tick| tick.events.as_slice());
     scene(
@@ -3007,12 +3007,14 @@ fn draw(
         events,
         board_phase,
         true,
-        world.board_turn_pose(),
+        world.view().board_turn_pose(),
     );
-    if world.down.is_none()
+    if world.down().is_none()
         && !world.holding()
-        && !world.over_ui
-        && let Some(target) = world.pointer.and_then(|point| world.hit(point, &f))
+        && !world.over_ui()
+        && let Some(target) = world
+            .pointer()
+            .and_then(|point| world.view().hit(point, &f))
     {
         match target {
             Id::Atom(i) => {
@@ -3020,12 +3022,12 @@ fn draw(
                     p.ring(at, ATOM_RADIUS + LINE_PX);
                 }
             }
-            Id::Portal(_) | Id::Arm(_) | Id::Glyph(_) => p.footprint(&world.cells(target)),
+            Id::Portal(_) | Id::Arm(_) | Id::Glyph(_) => p.footprint(&world.view().cells(target)),
         }
     }
     for id in world.shown().ids() {
         if !matches!(id, Id::Atom(_)) && world.picks(id) {
-            p.footprint(&world.cells(id));
+            p.footprint(&world.view().cells(id));
         }
     }
     for (i, at) in f.atoms.iter().enumerate() {
@@ -3035,15 +3037,15 @@ fn draw(
             p.outline(*at, HEX * 0.9);
         }
     }
-    if let Some(pointer) = world.pointer {
-        if let Some(Focus::Hold { set, .. }) = &world.focus {
+    if let Some(pointer) = world.pointer() {
+        if let Some(Focus::Hold { set, .. }) = world.focus() {
             let grab = hex_at(pointer);
             for id in world.sim().blocked(set, grab, &[]) {
                 for cell in world.sim().stands(id) {
                     p.outline(px(cell), HEX * 0.9);
                 }
             }
-            let poses = world.facing_poses(TurnTarget::Held, pointer);
+            let poses = world.view().facing_poses(TurnTarget::Held, pointer);
             let mut beads = vec![None; set.atoms.len()];
             for (i, pose) in poses.iter().enumerate() {
                 let machine = match pose.id {
@@ -3091,7 +3093,7 @@ fn draw(
                 p.horseshoe(pointer, HEX * RING_CLOSED, Vec2::Y, glaze);
             }
         }
-        if let Some(Press::Marquee { from }) = world.down {
+        if let Some(Press::Marquee { from }) = world.down() {
             let centre = Isometry2d::from_translation((from + pointer) / 2.0);
             p.gizmos.rect_2d(centre, (pointer - from).abs(), IVORY);
         }
@@ -3121,11 +3123,11 @@ fn draw(
         pixel: 0.0,
         depth: Depth::FLAT,
     };
-    if let Some(item) = world.hover {
-        rendered_card(&mut p, item, world.play.as_ref(), HOVER_SLOT, &*world);
+    if let Some(item) = world.hover() {
+        rendered_card(&mut p, item, world.play(), HOVER_SLOT, &*world);
     }
-    for (index, card) in world.pinned.iter().enumerate() {
-        if world.pinned[..index]
+    for (index, card) in world.pinned().iter().enumerate() {
+        if world.pinned()[..index]
             .iter()
             .any(|shown| shown.item == card.item)
         {
@@ -3133,7 +3135,7 @@ fn draw(
         }
         let play = match card.item {
             Item::Machine(machine) => world
-                .pinned_play
+                .pinned_play()
                 .iter()
                 .find(|play| play.machine == machine),
             _ => None,
@@ -3152,7 +3154,7 @@ fn rendered_card<G: GizmoConfigGroup>(
 ) {
     let sims = play.map(|play| (play, play.sims()));
     let frame = sims.as_ref().map(|(play, (prev, sim))| {
-        Frame::between(prev, sim, phase(play.since, world.period, world.motion))
+        Frame::between(prev, sim, phase(play.since, world.period(), world.motion()))
     });
     let events = play.and_then(|play| {
         let shown = play.at.min(play.events.len() as u64);
@@ -3166,7 +3168,9 @@ fn rendered_card<G: GizmoConfigGroup>(
             item,
             frame.as_ref(),
             events.map_or(&[][..], |tick| tick.events.as_slice()),
-            play.map_or(1.0, |play| phase(play.since, world.period, world.motion)),
+            play.map_or(1.0, |play| {
+                phase(play.since, world.period(), world.motion())
+            }),
         );
     });
 }
@@ -3464,9 +3468,9 @@ mod shot {
         };
         let (mut world, frame, script, warm) = scene(view, ticks.parse().expect(USAGE));
         let clip = clip.map(|(play, tick_ms, motion)| {
-            world.period = tick_ms / 1000.0;
-            world.motion = motion;
-            (play * world.period / FRAME.as_secs_f32()).round() as u32
+            world.set_period(tick_ms / 1000.0);
+            world.set_motion(motion);
+            (play * world.period() / FRAME.as_secs_f32()).round() as u32
         });
         let shot = Shot {
             path: PathBuf::from(path),
@@ -3508,7 +3512,7 @@ mod shot {
     #[cfg(test)]
     pub fn still(view: &str, dir: PathBuf, frames: u32) -> App {
         let (mut world, frame, script, warm) = scene(view, 0);
-        world.viewer.period = f32::INFINITY;
+        world.set_period(f32::INFINITY);
         let shot = Shot {
             path: dir,
             clip: Some(frames),
@@ -3733,7 +3737,7 @@ mod shot {
                     keyboard.write(key(code, ButtonState::Released, window));
                 }
                 WindowAct::CursorOnCard(index, offset) => {
-                    let card = &world.pinned[index];
+                    let card = &world.pinned()[index];
                     primary.set_cursor_position(Some(viewport.screen(card.anchor) + offset));
                 }
                 WindowAct::PressInventory(item) => {
@@ -3775,7 +3779,7 @@ mod shot {
                         window_viewport(&primary, &board_transform, &board_projection).unwrap();
                     let centre = viewport.size / 2.0;
                     if let Some(destination) = world.zoom(&mut viewport, centre, notches, true) {
-                        world.enter(destination);
+                        world.cross(destination);
                         world.reframe(&mut viewport);
                     }
                     let Projection::Orthographic(ortho) = &mut *board_projection else {
@@ -3788,8 +3792,8 @@ mod shot {
         }
         let warm = shot.warm;
         if shot.frames == warm && shot.clip.is_some() {
-            world.running = true;
-            world.since = 0.0;
+            world.set_running(true);
+            world.restart_motion();
         }
         let n = shot.frames.wrapping_sub(warm);
         let count = shot.clip.unwrap_or(1);
@@ -3824,8 +3828,8 @@ mod shot {
             shot.frames.saturating_add(1).saturating_sub(shot.warm) as f32 / count.max(1) as f32;
         camera.translation = sound_view(progress).center.extend(0.0);
         if shot.clip.is_some() && shot.frames + 1 == shot.warm {
-            world.running = true;
-            world.since = world.period;
+            world.set_running(true);
+            world.finish_motion();
         }
     }
 
@@ -3894,28 +3898,28 @@ mod tests {
         let pickup = sound::ActionCue::of(sound::Action::Pickup, &game.portal(0).sim);
         for _ in 0..2 {
             game.press(px(at), px(at));
-            game.release(Some(at));
+            game.edit().release(Some(at));
             game.key(KeyCode::Escape, false);
-            game.release(Some(at));
+            game.edit().release(Some(at));
         }
-        assert_eq!(game.actions, [pickup; 2]);
+        assert_eq!(game.actions(), [pickup; 2]);
         game.advance(0.2);
         game.overworld.edit().step();
-        let tick = game.score.take().unwrap();
+        let tick = game.take_score().unwrap();
         let hits = sound::score(&tick);
         assert_eq!(hits.len(), 2);
         assert!(hits.iter().all(|hit| hit.machine == Machine::Portal
             && hit.at == at
             && hit.instrument == sound::instrument(Machine::Portal)));
-        assert_eq!(game.responses.len(), 2);
+        assert_eq!(game.responses().len(), 2);
         let mut frame = Frame::settled(game.sim());
-        frame.responses = &game.responses;
+        frame.responses = game.responses();
         let answers = responses(&frame, Machine::Portal, 0);
         assert_eq!(answers.clone().count(), 2);
         let pulse: f32 = answers.map(|(_, phase)| rig::pulse(true, phase)).sum();
         assert!(pulse > 1.99);
         assert_eq!(responses(&frame, Machine::Portal, 1).count(), 0);
-        let (event, elapsed) = &game.responses[0];
+        let (event, elapsed) = &game.responses()[0];
         assert!(rig::activation(Machine::Portal).matches(event, 0));
         assert!(!rig::activation(Machine::Portal).matches(event, 1));
         let phase = elapsed / (TICK_MS / 1000.0);
@@ -3943,12 +3947,12 @@ mod tests {
             .is_none()
         );
         game.advance(0.21);
-        assert!(game.responses.is_empty());
-        assert!(sound::score(&game.score.take().unwrap()).is_empty());
-        game.enter(Some(0));
+        assert!(game.responses().is_empty());
+        assert!(sound::score(&game.take_score().unwrap()).is_empty());
+        game.cross(Crossing::Enter(0));
         game.advance(0.4);
         game.advance(0.4);
-        assert!(game.overworld.score.is_none());
+        assert!(game.overworld.score().is_none());
     }
 
     #[test]
@@ -3956,23 +3960,23 @@ mod tests {
         let mut game = portal_copy_game();
         let at = game.portal(0).at;
         game.press(px(at), px(at));
-        game.release(None);
-        assert!(game.clipboard.is_none());
+        game.edit().release(None);
+        assert!(game.clipboard().is_none());
         let mut gesture = game.press(px(at), px(at));
         game.drag(&mut gesture, px(at) + Vec2::splat(DRAG_PX * 2.0));
-        game.release(Some(Hex::new(-3, 0)));
-        assert!(game.clipboard.is_none());
-        assert!(game.responses.is_empty());
-        assert!(game.score.is_none());
+        game.edit().release(Some(Hex::new(-3, 0)));
+        assert!(game.clipboard().is_none());
+        assert!(game.responses().is_empty());
+        assert!(game.score().is_none());
         let at = game.portal(0).at;
         assert_eq!(at, Hex::new(-3, 0));
         game.overworld.sim.portals[0].as_mut().unwrap().sim = Sim::empty();
         game.press(px(at), px(at));
-        game.release(Some(at));
+        game.edit().release(Some(at));
         assert!(
-            matches!(game.clipboard.take(), Some(ClipboardRequest::Write(text)) if text.is_empty())
+            matches!(game.take_clipboard(), Some(ClipboardRequest::Write(text)) if text.is_empty())
         );
-        assert_eq!(sound::score(&game.score.take().unwrap()).len(), 1);
+        assert_eq!(sound::score(&game.take_score().unwrap()).len(), 1);
         let mut session = session::Session::new(&game.state());
         session.paste(&mut game, "");
         assert!(!game.holding());
@@ -3985,7 +3989,7 @@ mod tests {
         let mut sim = sim::start();
         sim.receive(base);
         let mut game = Game::new(sim);
-        game.enter(Some(0));
+        game.cross(Crossing::Enter(0));
         let mut app = App::new();
         app.insert_resource(game).add_systems(Update, tally);
         let visible = app
@@ -4029,7 +4033,7 @@ mod tests {
             app.world().get::<Node>(locked).unwrap().display,
             Display::Flex
         );
-        app.world_mut().resource_mut::<Game>().enter(None);
+        app.world_mut().resource_mut::<Game>().cross(Crossing::Exit);
         app.update();
         assert_eq!(
             app.world().get::<Node>(count).unwrap().display,
@@ -4070,7 +4074,9 @@ mod tests {
             let mut app = shot::still("portal", dir.clone(), 2);
             lit_plugin(&mut app);
             if inside {
-                app.world_mut().resource_mut::<Game>().enter(Some(0));
+                app.world_mut()
+                    .resource_mut::<Game>()
+                    .cross(Crossing::Enter(0));
             }
             app.add_systems(
                 Update,
@@ -4229,7 +4235,7 @@ mod tests {
                 .parse::<Fragment>()
                 .unwrap()
                 .into_sim();
-        game.overworld.prev.portals = game.overworld.sim.portals.clone();
+        game.overworld.edit().reset_interpolation();
         app.add_systems(
             Update,
             (|mut game: ResMut<Game>,
@@ -4327,12 +4333,12 @@ mod tests {
         let mut live = Game::new(sim::start());
         let mut session = session::Session::new(&live.state());
         for input in [
-            session::Input::Focus(Some(0)),
+            session::Input::Focus(Crossing::Enter(0)),
             session::Input::Frame(0.4),
             session::Input::Key(KeyCode::KeyG, false),
             session::Input::Tape { arm: 0, cursor: 3 },
             session::Input::Key(KeyCode::KeyZ, false),
-            session::Input::Focus(None),
+            session::Input::Focus(Crossing::Exit),
             session::Input::Frame(0.4),
         ] {
             session.send(&mut live, input);
@@ -4366,7 +4372,7 @@ mod tests {
                     scale: 0.1,
                 };
                 let before = viewport.clone();
-                game.enter(Some(0));
+                game.cross(Crossing::Enter(0));
                 if applied {
                     game.reframe(&mut viewport);
                 }
@@ -4388,11 +4394,11 @@ mod tests {
     #[test]
     fn portal_refill_replays_inventory_at_the_current_position() {
         let mut game = Game::new(sim::start());
-        game.enter(Some(0));
+        game.cross(Crossing::Enter(0));
         game.key(KeyCode::KeyG, false);
         let mut session = session::Session::new(&game.state());
         session.send(&mut game, session::Input::Refill);
-        assert_eq!(game.ghosts(), 1);
+        assert_eq!(game.view().ghosts(), 1);
         assert_eq!(game.shown(), &game.sim().replay(1));
         for item in palette() {
             assert_eq!(
@@ -4418,7 +4424,7 @@ mod tests {
                         cam: px(sim::START_PORTAL), size: Vec2::new(1280.0, 720.0), scale: PortalView::hop() / 720.0,
                     };
                     if *frame == 28 {
-                        assert!(game.enter(Some(0)));
+                        assert!(game.cross(Crossing::Enter(0)));
                         game.reframe(&mut viewport);
                     }
                     let (mut transform, mut projection) = camera.into_inner();
@@ -4519,14 +4525,14 @@ mod tests {
                 .unwrap();
             let cell = w.sim.atoms[id].unwrap().pos;
             lift_at(&mut w, cell);
-            w.release(Some(ORIGIN));
+            w.edit().release(Some(ORIGIN));
             if blocked {
                 assert_eq!(serde_json::to_vec(&w.sim).unwrap(), before);
-                assert!(w.score.is_none());
+                assert!(w.score().is_none());
             } else {
                 assert_eq!(w.sim.glyphs[0].unwrap().kind, GlyphKind::SourceTwo);
                 assert_eq!(w.sim.atoms.iter().flatten().count(), 0);
-                let tick = w.score.take().unwrap();
+                let tick = w.take_score().unwrap();
                 assert_eq!(
                     tick.events,
                     vec![sim::TickEvent::Upgraded {
@@ -4544,8 +4550,8 @@ mod tests {
                 )
                 .unwrap();
                 assert_eq!(count, 48);
-                w.release(Some(ORIGIN));
-                assert!(w.score.is_none());
+                w.edit().release(Some(ORIGIN));
+                assert!(w.score().is_none());
             }
         }
     }
@@ -4586,7 +4592,7 @@ mod tests {
                   materials: Res<Assets<ColorMaterial>>,
                   rigs: Query<(&MeshMaterial2d<Lit>, &RenderLayers), With<Fill>>,
                   marks: Single<(&Marks, Option<&Children>)>| {
-                let n = world.ghosts();
+                let n = world.view().ghosts();
                 assert_eq!(marks.0.0, n);
                 assert_eq!(marks.1.map_or(0, |children| children.len()), n as usize);
                 for material in kiln.skins.iter().flat_map(|(_, _, fired)| fired) {
@@ -4919,28 +4925,28 @@ mod tests {
                 if step == 0 {
                     let tape = if case.is_multiple_of(2) { vec![] } else { vec![Instr::Grab, Instr::Rot(Spin::Cw)] };
                     let mut world = World::new(Sim::empty());
-                    world.running = false;
-                    world.refill();
+                    world.set_running(false);
+                    world.edit().refill();
                     match (case / 2) % 3 {
                         0 => {
                             world.sim.arms.push(Arm::new(ArmLength::One, ORIGIN, 0, tape));
-                            world.prev = world.sim.clone();
+                            world.edit().reset_interpolation();
                             world.pick(vec![Id::Arm(0)]);
                         }
                         1 => {
-                            world.lift_inventory(Item::Machine(Machine::Arm(ArmLength::One)));
-                            world.release(Some(ORIGIN));
+                            world.edit().lift_inventory(Item::Machine(Machine::Arm(ArmLength::One)));
+                            world.edit().release(Some(ORIGIN));
                             world.sim.arms[0].tape = tape;
-                            world.prev = world.sim.clone();
+                            world.edit().reset_interpolation();
                         }
                         _ => {
                             let mut set = Sim::empty();
                             set.arms.push(Arm::new(ArmLength::One, ORIGIN, 0, tape));
-                            assert!(world.paste_text(&Fragment::of(&set).unwrap().to_string()));
-                            world.release(Some(ORIGIN));
+                            assert!(world.edit().paste_text(&Fragment::of(&set).unwrap().to_string()));
+                            world.edit().release(Some(ORIGIN));
                         }
                     }
-                    assert_eq!(world.focus, Some(Focus::Pick(vec![Id::Arm(0)])));
+                    assert_eq!(*world.focus(), Some(Focus::Pick(vec![Id::Arm(0)])));
                     *game = Game::from_world(world);
                     let (mut transform, mut projection) = camera.into_inner();
                     transform.translation = Vec3::ZERO;
@@ -4948,7 +4954,7 @@ mod tests {
                     ortho.scale = [0.1, 0.5, 4.0][case / 6];
                 } else if step == 2 {
                     game.press(px(ORIGIN), px(ORIGIN));
-                    game.release(Some(ORIGIN));
+                    game.edit().release(Some(ORIGIN));
                 }
             }).after(edit).before(tapes),
         );
@@ -4979,7 +4985,7 @@ mod tests {
                 probe.lock().unwrap().push((
                     frame.0,
                     tape_line(&*game, 0),
-                    game.focus.clone(),
+                    game.focus().clone(),
                     drawn,
                 ));
             },
@@ -5029,20 +5035,20 @@ mod tests {
     #[test]
     fn the_delete_scene_leaves_the_ends_of_the_chain_unbonded() {
         let w = played("delete", 90);
-        assert_eq!(w.focus, picked(&[Id::Atom(1)]));
+        assert_eq!(*w.focus(), picked(&[Id::Atom(1)]));
         assert_eq!(atoms(&w).len(), 3);
         let w = played("delete", 100);
-        assert_eq!(w.focus, None);
+        assert_eq!(*w.focus(), None);
         assert_eq!(atoms(&w), vec![DIRS[3], DIRS[0]]);
         assert!(w.sim.bonds.is_empty());
-        assert!(!w.running);
+        assert!(!w.running());
     }
 
     fn paused(n: usize) -> World {
         let (mut w, _, _, _) = shot::scenes::scene("walk", 2);
         stock_consumables(&mut w);
         for _ in 0..n {
-            w.key(KeyCode::KeyG, false);
+            w.edit().key(KeyCode::KeyG, false);
         }
         w
     }
@@ -5053,32 +5059,32 @@ mod tests {
         let ghost0 = w.sim.clone();
         let w = paused(5);
         let (_, expected_events) = w.sim.replayed(5);
-        assert_eq!(w.ghosts(), 5);
+        assert_eq!(w.view().ghosts(), 5);
         assert_eq!(w.sim, ghost0);
         assert_eq!(*w.shown(), w.sim.replay(5));
-        assert_eq!(w.prev, w.sim.replay(4));
-        assert_eq!(w.events, expected_events);
+        assert_eq!(*w.prev(), w.sim.replay(4));
+        assert_eq!(w.events(), expected_events);
         assert_ne!(*w.shown(), ghost0);
-        assert_eq!(w.since, 0.0);
+        assert_eq!(w.since(), 0.0);
     }
 
     #[test]
     fn a_tape_edit_at_n_re_sims_to_the_ghost_n_of_stepping_from_scratch_with_that_tape() {
         let mut w = paused(3);
-        w.focus_tape(0);
-        w.key(KeyCode::Home, false);
-        w.key(KeyCode::KeyD, false);
+        w.edit().focus_tape(0);
+        w.edit().key(KeyCode::Home, false);
+        w.edit().key(KeyCode::KeyD, false);
         assert_eq!(w.sim.arms[0].tape[0], Instr::Rot(Spin::Cw));
         let mut scratch = paused(3);
         scratch.sim.arms[0].tape.insert(0, Instr::Rot(Spin::Cw));
         scratch.sim = after_spending(&scratch.sim, Item::Token(Instr::Rot(Spin::Cw)), 1);
         assert_eq!(w.sim, scratch.sim);
-        scratch.resim(3);
-        assert_eq!(w.ghosts(), 3);
+        scratch.edit().resim(3);
+        assert_eq!(w.view().ghosts(), 3);
         assert_eq!(*w.shown(), *scratch.shown());
         assert_eq!(*w.shown(), w.sim.replay(3));
-        assert_eq!(w.prev, *w.shown());
-        assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 1 }));
+        assert_eq!(*w.prev(), *w.shown());
+        assert_eq!(*w.focus(), Some(Focus::Tape { arm: 0, cursor: 1 }));
     }
 
     #[test]
@@ -5093,19 +5099,20 @@ mod tests {
         let mut gesture = w.press(beside, beside);
         w.drag(&mut gesture, beside + Vec2::new(DRAG_PX * 2.0, 0.0));
         let to = pivot.add(Hex::new(3, 0));
-        w.pointer = Some(px(to));
-        w.release(Some(to));
-        assert_eq!(w.focus, picked(&[Id::Arm(0)]));
-        w.key(KeyCode::KeyD, false);
-        w.key(KeyCode::KeyC, false);
-        w.key(KeyCode::KeyX, false);
-        w.key(KeyCode::KeyZ, false);
-        w.lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
-        w.place(Some(Hex::new(5, 5)));
+        w.set_pointer(Some(px(to)));
+        w.edit().release(Some(to));
+        assert_eq!(*w.focus(), picked(&[Id::Arm(0)]));
+        w.edit().key(KeyCode::KeyD, false);
+        w.edit().key(KeyCode::KeyC, false);
+        w.edit().key(KeyCode::KeyX, false);
+        w.edit().key(KeyCode::KeyZ, false);
+        w.edit()
+            .lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
+        w.edit().place(Some(Hex::new(5, 5)));
         assert_eq!(w.sim, ghost0);
         assert_eq!(*w.shown(), ghost4);
-        assert_eq!(w.focus, None);
-        assert_eq!(w.refused, None);
+        assert_eq!(*w.focus(), None);
+        assert_eq!(*w.refused(), None);
     }
 
     #[test]
@@ -5115,12 +5122,12 @@ mod tests {
         let start = px(pivot) + Vec2::new(ATOM_RADIUS + 4.0, 0.0);
         let mut gesture = w.press(start, start);
         let pointer = start + Vec2::new(DRAG_PX * 2.0, 0.0);
-        w.pointer = Some(pointer);
+        w.set_pointer(Some(pointer));
         w.drag(&mut gesture, pointer);
-        let before = w.focus.clone();
-        w.key(KeyCode::KeyZ, false);
-        assert_eq!(w.focus, before);
-        let Some(Focus::Hold { set, .. }) = &w.focus else {
+        let before = w.focus().clone();
+        w.edit().key(KeyCode::KeyZ, false);
+        assert_eq!(*w.focus(), before);
+        let Some(Focus::Hold { set, .. }) = w.focus() else {
             panic!("the arm is not held")
         };
         assert_eq!(held_poses(set, pointer).len(), 1);
@@ -5135,31 +5142,32 @@ mod tests {
         w.pick(vec![Id::Arm(0), Id::Atom(atom)]);
         let mut gesture = w.press(px(pivot), px(pivot));
         let pointer = px(pivot) + Vec2::new(DRAG_PX * 2.0, 0.0);
-        w.pointer = Some(pointer);
+        w.set_pointer(Some(pointer));
         w.drag(&mut gesture, pointer);
         assert!(
-            matches!(&w.focus, Some(Focus::Hold { set, .. }) if set.arms.len() == 1 && set.atoms.iter().flatten().count() == 1)
+            matches!(w.focus(), Some(Focus::Hold { set, .. }) if set.arms.len() == 1 && set.atoms.iter().flatten().count() == 1)
         );
         let item = Item::Machine(Machine::Glyph(GlyphKind::Bonder));
         let (sim, ghost, focus, running, since) = (
             w.sim.clone(),
-            w.ghost.clone(),
-            w.focus.clone(),
-            w.running,
-            w.since,
+            w.ghost().clone(),
+            w.focus().clone(),
+            w.running(),
+            w.since(),
         );
-        w.key(KeyCode::KeyG, false);
-        w.key(KeyCode::KeyS, false);
-        w.key(KeyCode::Space, false);
-        w.set_cap(item, 1);
-        w.advance(w.period);
+        w.edit().key(KeyCode::KeyG, false);
+        w.edit().key(KeyCode::KeyS, false);
+        w.edit().key(KeyCode::Space, false);
+        w.edit().set_cap(item, 1);
+        let dt = w.period();
+        w.edit().advance(dt);
         assert_eq!(
             (
                 w.sim,
-                w.viewer.ghost,
-                w.viewer.focus,
-                w.viewer.running,
-                w.viewer.since
+                w.viewer.ghost().clone(),
+                w.viewer.focus().clone(),
+                w.viewer.running(),
+                w.viewer.since()
             ),
             (sim, ghost, focus, running, since)
         );
@@ -5171,16 +5179,17 @@ mod tests {
         let ghost0 = w.sim.clone();
         let at = Hex::new(5, 5);
         stocked(&mut w, Machine::Glyph(GlyphKind::Bonder), 1);
-        w.lift(fresh(Item::Machine(Machine::Glyph(GlyphKind::Bonder))));
-        w.place(Some(at));
+        w.edit()
+            .lift(fresh(Item::Machine(Machine::Glyph(GlyphKind::Bonder))));
+        w.edit().place(Some(at));
         let placed = Some(bonder(at, 0));
         assert_eq!(w.sim.glyphs.last().copied(), Some(placed));
         assert_eq!(w.shown().glyphs.last().copied(), Some(placed));
-        assert_eq!(w.ghosts(), 2);
+        assert_eq!(w.view().ghosts(), 2);
         assert_eq!(*w.shown(), w.sim.replay(2));
         assert_eq!(w.sim.arms, ghost0.arms);
-        assert_eq!(w.focus, picked(&[Id::Glyph(0)]));
-        w.key(KeyCode::KeyZ, false);
+        assert_eq!(*w.focus(), picked(&[Id::Glyph(0)]));
+        w.edit().key(KeyCode::KeyZ, false);
         let mut cleared = ghost0.clone();
         cleared.glyphs.push(None);
         cleared.receive(Item::Machine(Machine::Glyph(GlyphKind::Bonder)));
@@ -5196,30 +5205,40 @@ mod tests {
         );
         let mut w = paused(0);
 
-        w.focus_tape(0);
-        w.key(KeyCode::ArrowLeft, false);
-        w.key(KeyCode::KeyF, false);
-        let focus = w.focus.clone();
+        w.edit().focus_tape(0);
+        w.edit().key(KeyCode::ArrowLeft, false);
+        w.edit().key(KeyCode::KeyF, false);
+        let focus = w.focus().clone();
         let tape = w.sim.arms[0].tape.clone();
-        w.key(KeyCode::KeyG, false);
-        w.key(KeyCode::KeyG, false);
-        w.key(KeyCode::KeyS, false);
-        assert_eq!(w.ghosts(), 1);
+        w.edit().key(KeyCode::KeyG, false);
+        w.edit().key(KeyCode::KeyG, false);
+        w.edit().key(KeyCode::KeyS, false);
+        assert_eq!(w.view().ghosts(), 1);
         assert_eq!(w.sim.arms[0].tape, tape);
         assert_eq!(w.shown().arms[0].tape, tape);
-        assert_eq!(w.focus, focus);
+        assert_eq!(*w.focus(), focus);
     }
 
     #[test]
     fn s_at_ghost0_is_a_no_op() {
         let mut w = paused(0);
-        w.focus_tape(0);
-        let (sim, prev, focus, since) = (w.sim.clone(), w.prev.clone(), w.focus.clone(), w.since);
-        w.key(KeyCode::KeyS, false);
-        assert_eq!(w.ghosts(), 0);
-        assert_eq!(w.ghost, None);
+        w.edit().focus_tape(0);
+        let (sim, prev, focus, since) = (
+            w.sim.clone(),
+            w.prev().clone(),
+            w.focus().clone(),
+            w.since(),
+        );
+        w.edit().key(KeyCode::KeyS, false);
+        assert_eq!(w.view().ghosts(), 0);
+        assert_eq!(*w.ghost(), None);
         assert_eq!(
-            (w.sim, w.viewer.prev, w.viewer.focus, w.viewer.since),
+            (
+                w.sim,
+                w.viewer.prev().clone(),
+                w.viewer.focus().clone(),
+                w.viewer.since()
+            ),
             (sim, prev, focus, since)
         );
     }
@@ -5589,7 +5608,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut app = shot::still(&format!("card:{name}"), dir.clone(), 1);
         lit_plugin(&mut app);
-        app.world_mut().resource_mut::<Game>().play = Some(Play::at(machine, ticks));
+        app.world_mut()
+            .resource_mut::<Game>()
+            .set_play(Play::at(machine, ticks));
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let probe = seen.clone();
         app.add_systems(
@@ -5794,22 +5815,26 @@ mod tests {
         ] {
             session::Input::Pin(item, viewport.world(pointer), MouseButton::Right)
                 .apply(&mut world);
-            assert!(matches!(world.card_drag, Some(CardDrag::New { .. })));
+            assert!(matches!(world.card_drag(), Some(CardDrag::New { .. })));
             session::Input::EndCard(false).apply(&mut world);
         }
-        assert_eq!(world.pinned.len(), 2);
+        assert_eq!(world.pinned().len(), 2);
         assert_ne!(
-            card_slot(world.pinned[0].item),
-            card_slot(world.pinned[1].item)
+            card_slot(world.pinned()[0].item),
+            card_slot(world.pinned()[1].item)
         );
-        let kept = world.pinned[0].id;
-        assert_eq!(world.focus, Some(Focus::Card(world.pinned[1].id)));
+        let kept = world.pinned()[0].id;
+        assert_eq!(*world.focus(), Some(Focus::Card(world.pinned()[1].id)));
         world.key(KeyCode::KeyZ, false);
         assert_eq!(
-            world.pinned.iter().map(|card| card.id).collect::<Vec<_>>(),
+            world
+                .pinned()
+                .iter()
+                .map(|card| card.id)
+                .collect::<Vec<_>>(),
             [kept]
         );
-        assert_eq!(world.focus, None);
+        assert_eq!(*world.focus(), None);
     }
 
     #[derive(Clone)]
@@ -5840,8 +5865,8 @@ mod tests {
                         .filter(|(kind, _)| matches!(kind, CardCamera::Pin(_)))
                         .map(|(_, camera)| camera)
                         .collect();
-                    assert!(pins.len() <= world.pinned.len());
-                    let card = world.pinned.first().and_then(|card| {
+                    assert!(pins.len() <= world.pinned().len());
+                    let card = world.pinned().first().and_then(|card| {
                         let (_, camera) = cameras
                             .iter()
                             .find(|(kind, _)| **kind == CardCamera::Pin(card.id))?;
@@ -6060,21 +6085,21 @@ mod tests {
             .find(|c| ghost0.atom_at(*c).is_none())
             .unwrap();
         let id = Id::Atom(ghost6.atom_at(carried).unwrap());
-        w.focus = None;
-        w.since = w.period;
+        w.pick(Vec::new());
+        w.finish_motion();
         lift_at(&mut w, carried);
         assert!(matches!(held(&w).2, Back::Pick { pick, .. } if pick == [id]));
         assert_eq!(w.sim, ghost0);
         assert_eq!(w.shown().atom_at(carried), None);
         for key in [KeyCode::KeyS, KeyCode::KeyG, KeyCode::Space] {
-            w.key(key, false);
+            w.edit().key(key, false);
         }
-        assert_eq!(w.ghosts(), 6);
-        w.pointer = Some(px(Hex::new(5, 5)));
-        w.release(Some(Hex::new(5, 5)));
+        assert_eq!(w.view().ghosts(), 6);
+        w.set_pointer(Some(px(Hex::new(5, 5))));
+        w.edit().release(Some(Hex::new(5, 5)));
         assert_eq!(w.sim, ghost0);
         assert_eq!(*w.shown(), ghost6);
-        assert_eq!(w.focus, picked(&[id]));
+        assert_eq!(*w.focus(), picked(&[id]));
     }
 
     fn played(name: &str, frames: u32) -> World {
@@ -6087,10 +6112,10 @@ mod tests {
             scale: MICRO_SCALE,
         };
         for frame in 1..=frames {
-            w.since = (w.since + 1.0 / 60.0).min(w.period);
-            if w.running && w.since >= w.period {
-                w.since = 0.0;
-                w.step();
+            w.elapse(1.0 / 60.0);
+            if w.running() && w.since() >= w.period() {
+                w.restart_motion();
+                w.edit().step();
             }
             for (at, act) in &script {
                 if *at != frame {
@@ -6101,7 +6126,7 @@ mod tests {
                 };
                 use shot::scenes::WindowAct;
                 match action {
-                    WindowAct::Down(key) => w.overworld.key(key, false),
+                    WindowAct::Down(key) => w.overworld.edit().key(key, false),
                     WindowAct::PanBoard(delta) => viewport.cam += delta,
                     WindowAct::ZoomBoard(notches) => viewport.scroll(viewport.size / 2.0, notches),
                     WindowAct::Up(_)
@@ -6114,8 +6139,8 @@ mod tests {
                 }
             }
             if frame == warm {
-                w.running = true;
-                w.since = 0.0;
+                w.set_running(true);
+                w.restart_motion();
             }
         }
         w.overworld
@@ -6126,7 +6151,7 @@ mod tests {
         let w = played("hand", 300);
         assert!(w.sim.arms.is_empty());
         assert_eq!(count(&w, Machine::Arm(ArmLength::One)), 1, "{:?}", w.sim);
-        assert_eq!(w.focus, None);
+        assert_eq!(*w.focus(), None);
         assert!(atoms(&w).is_empty());
     }
 
@@ -6152,9 +6177,9 @@ mod tests {
             }
             let inventory = w.sim.inventory;
             for _ in 0..8 {
-                w.key(KeyCode::KeyG, false);
+                w.edit().key(KeyCode::KeyG, false);
             }
-            assert_eq!(w.ghosts(), 8);
+            assert_eq!(w.view().ghosts(), 8);
             assert_eq!(w.sim.inventory, inventory);
             assert_eq!(*w.shown(), w.sim.replay(8));
         }
@@ -6164,18 +6189,18 @@ mod tests {
     fn s_steps_back_with_empty_or_full_inventory_without_changing_it() {
         for full in [false, true] {
             let mut w = paused(0);
-            w.resim(8);
+            w.edit().resim(8);
             w.sim.inventory = sim::Inventory::EMPTY;
             if full {
                 w.sim.fill_inventory();
             }
             let inventory = w.sim.inventory;
             for expected in (0..8).rev() {
-                w.key(KeyCode::KeyS, false);
-                assert_eq!(w.ghosts(), expected);
+                w.edit().key(KeyCode::KeyS, false);
+                assert_eq!(w.view().ghosts(), expected);
             }
-            w.key(KeyCode::KeyS, false);
-            assert_eq!(w.ghosts(), 0);
+            w.edit().key(KeyCode::KeyS, false);
+            assert_eq!(w.view().ghosts(), 0);
             assert_eq!(w.sim.inventory, inventory);
         }
     }
@@ -6185,11 +6210,11 @@ mod tests {
         let mut w = paused(2);
         w.sim.inventory = sim::Inventory::EMPTY;
         let (ghost0, ghost2) = (w.sim.clone(), w.shown().clone());
-        w.focus_tape(0);
-        w.key(KeyCode::KeyF, false);
+        w.edit().focus_tape(0);
+        w.edit().key(KeyCode::KeyF, false);
         assert_eq!((&w.sim, w.shown()), (&ghost0, &ghost2));
         stocked(&mut w, Item::Token(Instr::Grab), 1);
-        w.key(KeyCode::KeyF, false);
+        w.edit().key(KeyCode::KeyF, false);
         assert_eq!(count(&w, Item::Token(Instr::Grab)), 0);
         assert_eq!(*w.shown(), w.sim.replay(2));
         assert_ne!(*w.shown(), ghost2);
@@ -6204,7 +6229,7 @@ mod tests {
         }
         pasted(&mut w, &text, Hex::new(0, 6));
         assert_eq!(
-            w.refused.as_ref().map(|r| r.short.clone()),
+            w.refused().as_ref().map(|r| r.short.clone()),
             Some(vec![short(BONDER, 0, 1), short(GRAB, 1, 2)])
         );
         let dir = std::env::temp_dir().join(format!("ziral-refusal-{}", std::process::id()));
@@ -6264,19 +6289,19 @@ mod tests {
         assert_eq!(w.sim.arms.len(), 1);
         assert_eq!((count(&w, ARM), count(&w, GRAB)), (1, 1));
         assert_eq!(
-            w.refused,
+            *w.refused(),
             Some(Refused {
                 at: Hex::new(2, -4),
                 short: vec![short(BONDER, 0, 1)],
             })
         );
         let w = played("refuse", 160);
-        assert_eq!(w.refused, None);
+        assert_eq!(*w.refused(), None);
         let w = played("refuse", 200);
         assert_eq!(w.sim.glyphs, vec![None]);
         assert_eq!(count(&w, BONDER), 1);
         let w = played("refuse", 240);
-        assert_eq!(w.refused, None);
+        assert_eq!(*w.refused(), None);
         assert_eq!(w.sim.glyphs, vec![Some(bonder(Hex::new(2, -1), 2))]);
         assert_eq!(w.sim.arms.len(), 2);
         assert_eq!(w.sim.arms[1].tape, vec![Instr::Grab]);
