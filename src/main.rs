@@ -326,6 +326,8 @@ fn main() {
         Some((world, shot)) => shot::app(world, shot),
         None => {
             let mut app = game_app(Game::new(persist::restore(Game::new(sim::start()).state())));
+            #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+            app.init_resource::<Preload>();
             app.add_plugins(DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "ziral".into(),

@@ -177,17 +177,37 @@ fn response(level: usize) -> Vec4 {
     )
 }
 
+/// Prepare native debug textures while the window and adapter are opening.
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+#[derive(Resource)]
+pub struct Preload(Option<std::thread::JoinHandle<Vec<(Skin, Image)>>>);
+
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+impl Default for Preload {
+    fn default() -> Self {
+        Self(Some(std::thread::spawn(|| look::prepared().collect())))
+    }
+}
+
 /// Build the shared pictures and world materials before spawning any UI.
 pub fn fire_kiln(
     In(border): In<Color>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
-    mut lits: ResMut<Assets<Lit>>,
-    mut clips: ResMut<Assets<Clip>>,
+    (mut lits, mut clips): (ResMut<Assets<Lit>>, ResMut<Assets<Clip>>),
     mut images: ResMut<Assets<Image>>,
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))] preload: Option<ResMut<Preload>>,
 ) {
-    let skins: Vec<_> = look::prepared()
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    let prepared = match preload.and_then(|mut job| job.0.take()) {
+        Some(job) => job.join().unwrap(),
+        None => look::prepared().collect(),
+    }
+    .into_iter();
+    #[cfg(any(not(debug_assertions), target_arch = "wasm32"))]
+    let prepared = look::prepared();
+    let skins: Vec<_> = prepared
         .map(|(skin, image)| {
             let crop = if skin.finish == Finish::Grouted {
                 *look::ring().end()
