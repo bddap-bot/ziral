@@ -50,32 +50,53 @@ fn texture(skin: Skin) -> File {
 struct Sources {
     shaders: [(File, ShaderRef); 2],
     zoom: File,
+    controls: File,
     grout: File,
     textures: Vec<(File, Skin)>,
 }
 
 pub(super) fn plugin(app: &mut App) {
-    app.insert_resource(Sources {
-        shaders: [
-            (File::new("world/src/lit.wgsl"), Lit::fragment_shader()),
-            (File::new("world/src/clip.wgsl"), Clip::fragment_shader()),
-        ],
-        zoom: File::new("src/zoom.txt"),
-        grout: texture(look::GROUT),
-        textures: look::skins().map(|s| (texture(s), s)).collect(),
-    })
-    .add_systems(
-        PreUpdate,
-        (reload, reload_textures).run_if(on_real_timer(Duration::from_millis(100))),
+    let controls = File::new("src/controls.toml");
+    app.insert_resource(read_controls(&controls.text()))
+        .insert_resource(Sources {
+            controls,
+            shaders: [
+                (File::new("world/src/lit.wgsl"), Lit::fragment_shader()),
+                (File::new("world/src/clip.wgsl"), Clip::fragment_shader()),
+            ],
+            zoom: File::new("src/zoom.txt"),
+            grout: texture(look::GROUT),
+            textures: look::skins().map(|s| (texture(s), s)).collect(),
+        })
+        .add_systems(
+            PreUpdate,
+            (reload, reload_textures).run_if(on_real_timer(Duration::from_millis(100))),
+        );
+}
+
+fn read_controls(text: &str) -> Controls {
+    let values: Controls = toml::from_str(text).expect("invalid controls.toml");
+    assert!(
+        values.pan_speed.is_finite() && values.pan_speed > 0.0,
+        "pan_speed must be positive"
     );
+    assert!(
+        values.hover_seconds.is_finite() && values.hover_seconds >= 0.0,
+        "hover_seconds must be nonnegative"
+    );
+    values
 }
 
 fn reload(
+    mut controls: ResMut<Controls>,
     mut sources: ResMut<Sources>,
     server: Res<AssetServer>,
     mut shaders: ResMut<Assets<Shader>>,
     mut camera: Single<&mut Projection, With<IsDefaultUiCamera>>,
 ) {
+    if sources.controls.changed() {
+        *controls = read_controls(&sources.controls.text());
+    }
     if sources.zoom.changed()
         && let Projection::Orthographic(ortho) = &mut **camera
     {
@@ -157,6 +178,26 @@ mod tests {
                 .contains(TextureUsages::COPY_DST)
         );
         assert_eq!(image.data, original.data);
+    }
+
+    #[test]
+    fn a_controls_edit_changes_the_pan_distance_and_pending_hover() {
+        let controls = read_controls("pan_speed = 1.5\nhover_seconds = 0.25");
+        assert_eq!(
+            controls.pan(Vec2::new(2.0, -1.0), 2.0),
+            Vec2::new(-6.0, -3.0)
+        );
+        let item = Item::Machine(Machine::Portal);
+        let target = Some((item, Vec2::ZERO, Vec2::ZERO));
+        let mut pause = HoverPause::default();
+        assert_eq!(
+            pause.update(target, 0.0, Controls::STANDARD.hover_seconds),
+            None
+        );
+        assert_eq!(
+            pause.update(target, 0.25, controls.hover_seconds),
+            Some(item)
+        );
     }
 
     #[test]

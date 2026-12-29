@@ -230,6 +230,7 @@ fn game_app(world: Game) -> App {
     app.insert_resource(world)
         .insert_resource(session)
         .insert_resource(saved)
+        .insert_resource(Controls::STANDARD)
         .insert_resource(ClearColor(brass(0.65)))
         .insert_gizmo_config(
             DefaultGizmoConfigGroup,
@@ -448,10 +449,29 @@ fn focus_camera(
     ortho.scale = viewport.scale;
 }
 
+#[derive(Resource, Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Controls {
+    pan_speed: f32,
+    hover_seconds: f64,
+}
+
+impl Controls {
+    const STANDARD: Self = Self {
+        pan_speed: 1.0,
+        hover_seconds: 0.8,
+    };
+
+    fn pan(self, delta: Vec2, scale: f32) -> Vec2 {
+        Vec2::new(-delta.x, delta.y) * scale * self.pan_speed
+    }
+}
+
 type ViewInput<'w> = (
     Res<'w, ButtonInput<MouseButton>>,
     Res<'w, AccumulatedMouseScroll>,
     Res<'w, AccumulatedMouseMotion>,
+    Res<'w, Controls>,
 );
 
 fn view(
@@ -463,7 +483,7 @@ fn view(
     palette: Query<&Interaction, With<PaletteRow>>,
     mut right_pan: Local<bool>,
 ) {
-    let (buttons, scroll, motion) = input;
+    let (buttons, scroll, motion, controls) = input;
     let (mut transform, mut projection) = camera.into_inner();
     let Some(mut viewport) = window_viewport(&window, &transform, &projection) else {
         return;
@@ -539,8 +559,7 @@ fn view(
         *right_pan = false;
     }
     if board_pan_active(&buttons, *right_pan) {
-        let pan = Vec2::new(-motion.delta.x, motion.delta.y);
-        transform.translation += (pan * ortho.scale).extend(0.0);
+        transform.translation += controls.pan(motion.delta, ortho.scale).extend(0.0);
     }
 }
 
@@ -589,31 +608,39 @@ struct HoverPause {
 }
 
 impl HoverPause {
-    fn update(&mut self, candidate: Option<(Item, Vec2, Vec2)>, now: f64) -> Option<Item> {
+    fn update(
+        &mut self,
+        candidate: Option<(Item, Vec2, Vec2)>,
+        now: f64,
+        delay: f64,
+    ) -> Option<Item> {
         if self.candidate != candidate {
             self.candidate = candidate;
             self.since = now;
         }
         candidate
-            .filter(|_| now - self.since >= 0.8)
+            .filter(|_| now - self.since >= delay)
             .map(|(item, _, _)| item)
     }
 }
+
+type EditInput<'w> = (
+    Res<'w, ButtonInput<KeyCode>>,
+    Res<'w, ButtonInput<MouseButton>>,
+    Res<'w, Time>,
+    Res<'w, Controls>,
+);
 
 fn edit(
     mut world: ResMut<Game>,
     mut session: ResMut<session::Session>,
     locals: (Local<Gestures>, Local<HoverPause>),
-    input: (
-        Res<ButtonInput<KeyCode>>,
-        Res<ButtonInput<MouseButton>>,
-        Res<Time>,
-    ),
+    input: EditInput,
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&Transform, &Projection), With<IsDefaultUiCamera>>,
     edit_ui: EditUi,
 ) {
-    let (keys, buttons, time) = input;
+    let (keys, buttons, time, controls) = input;
     let (mut gestures, mut hover_pause) = locals;
     if session.replaying() {
         for key in [KeyCode::Space, KeyCode::KeyG, KeyCode::KeyS] {
@@ -715,7 +742,7 @@ fn edit(
                 .target_item(point, &frame)
                 .map(|item| (item, screen, point))
         });
-    let paused = hover_pause.update(candidate, time.elapsed_secs_f64());
+    let paused = hover_pause.update(candidate, time.elapsed_secs_f64(), controls.hover_seconds);
     let item = if busy {
         None
     } else {
@@ -2788,24 +2815,26 @@ mod tests {
     #[test]
     fn tutorial_requires_a_fresh_stationary_pause_after_motion_or_work() {
         let mut pause = HoverPause::default();
+        let mut update =
+            |candidate, now| pause.update(candidate, now, Controls::STANDARD.hover_seconds);
         let item = Item::Machine(Machine::Arm(ArmLength::One));
         let target = Some((item, Vec2::ZERO, Vec2::ZERO));
-        assert_eq!(pause.update(target, 1.0), None);
-        assert_eq!(pause.update(target, 1.79), None);
-        assert_eq!(pause.update(target, 1.81), Some(item));
+        assert_eq!(update(target, 1.0), None);
+        assert_eq!(update(target, 1.79), None);
+        assert_eq!(update(target, 1.81), Some(item));
         for step in 1..20 {
             let moving = Some((item, Vec2::splat(step as f32), Vec2::ZERO));
-            assert_eq!(pause.update(moving, 2.0 + step as f64), None);
+            assert_eq!(update(moving, 2.0 + step as f64), None);
         }
-        assert_eq!(pause.update(target, 30.0), None);
-        assert_eq!(pause.update(target, 30.81), Some(item));
-        assert_eq!(pause.update(None, 31.0), None);
-        assert_eq!(pause.update(None, 40.0), None);
-        assert_eq!(pause.update(target, 41.0), None);
-        assert_eq!(pause.update(target, 41.81), Some(item));
+        assert_eq!(update(target, 30.0), None);
+        assert_eq!(update(target, 30.81), Some(item));
+        assert_eq!(update(None, 31.0), None);
+        assert_eq!(update(None, 40.0), None);
+        assert_eq!(update(target, 41.0), None);
+        assert_eq!(update(target, 41.81), Some(item));
         let panned = Some((item, Vec2::ZERO, Vec2::ONE));
-        assert_eq!(pause.update(panned, 42.0), None);
-        assert_eq!(pause.update(panned, 42.81), Some(item));
+        assert_eq!(update(panned, 42.0), None);
+        assert_eq!(update(panned, 42.81), Some(item));
     }
 
     #[test]

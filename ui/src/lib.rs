@@ -997,7 +997,11 @@ mod tests {
     #[test]
     fn every_count_has_one_fixed_concentric_ring_footprint() {
         assert_eq!(TALLY_PX, 26.0);
-        for (k, diameter, inset) in [(0, 2.75, (26.0 - 2.75) / 2.0), (3, 11.0, 7.5), (8, 24.75, 0.625)] {
+        for (k, diameter, inset) in [
+            (0, 2.75, (26.0 - 2.75) / 2.0),
+            (3, 11.0, 7.5),
+            (8, 24.75, 0.625),
+        ] {
             assert_eq!(
                 ring_geometry(k, 1.0),
                 (
