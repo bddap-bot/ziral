@@ -7,6 +7,8 @@ mod look;
 mod paint;
 mod particles;
 mod persist;
+#[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+mod reload;
 mod rig;
 mod session;
 mod sound;
@@ -529,6 +531,8 @@ fn main() {
                 ..default()
             }))
             .add_systems(Startup, (spawn_camera, sound::load));
+            #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+            app.add_plugins(reload::plugin);
             app
         }
     };
@@ -587,9 +591,15 @@ fn play_sound(
     }
 }
 
+fn view_scale(value: &str) -> f32 {
+    let zoom: f32 = value.trim().parse().expect("numeric starting zoom");
+    assert!(zoom.is_finite() && zoom > 0.0, "invalid starting zoom");
+    MICRO_SCALE / zoom
+}
+
 fn spawn_camera(mut commands: Commands) {
     let mut projection = OrthographicProjection::default_2d();
-    projection.scale = MICRO_SCALE;
+    projection.scale = view_scale(include_str!("zoom.txt"));
     commands.spawn((
         Camera2d,
         IsDefaultUiCamera,
@@ -2088,65 +2098,6 @@ impl Kiln {
     }
 }
 
-fn to_linear(byte: u8) -> f32 {
-    let c = f32::from(byte) / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn to_srgb(linear: f32) -> u8 {
-    let c = if linear <= 0.003_130_8 {
-        linear * 12.92
-    } else {
-        1.055 * linear.powf(1.0 / 2.4) - 0.055
-    };
-    (c * 255.0).round() as u8
-}
-
-fn fire(mut image: Image, skin: Skin) -> Image {
-    assert_eq!(
-        image.texture_descriptor.format,
-        TextureFormat::Rgba8UnormSrgb,
-        "{skin:?} must decode to rgba8"
-    );
-    let linear: [f32; 256] = std::array::from_fn(|b| to_linear(b as u8));
-    let (mut w, mut h) = (image.width() as usize, image.height() as usize);
-    let mut data = image
-        .data
-        .take()
-        .expect("a decoded image carries its pixels");
-    let mut start = 0;
-    let mut levels = 1;
-    while w > 1 && h > 1 {
-        let (nw, nh) = (w / 2, h / 2);
-        let level = &data[start..start + w * h * 4];
-        let mut next = Vec::with_capacity(nw * nh * 4);
-        for y in 0..nh {
-            for x in 0..nw {
-                for c in 0..4 {
-                    let at = |dx: usize, dy: usize| level[((2 * y + dy) * w + 2 * x + dx) * 4 + c];
-                    let four = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
-                    next.push(if c == 3 {
-                        (four.iter().map(|a| u32::from(*a)).sum::<u32>() / 4) as u8
-                    } else {
-                        to_srgb(four.iter().map(|a| linear[usize::from(*a)]).sum::<f32>() / 4.0)
-                    });
-                }
-            }
-        }
-        start += w * h * 4;
-        data.extend_from_slice(&next);
-        (w, h) = (nw, nh);
-        levels += 1;
-    }
-    image.data = Some(data);
-    image.texture_descriptor.mip_level_count = levels;
-    image
-}
-
 fn response(level: usize) -> Vec4 {
     let amber = Glaze::Amber.color().to_linear();
     Vec4::new(
@@ -2165,18 +2116,14 @@ fn fire_kiln(
     mut clips: ResMut<Assets<Clip>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let grout = look::GROUT.decode();
-    let skins: Vec<(Skin, Handle<Image>, [Handle<ColorMaterial>; 2])> = look::skins()
-        .map(|skin| {
-            let mut image = skin.decode();
-            let crop = match skin.finish {
-                Finish::Grouted => {
-                    look::grout(&mut image, &grout);
-                    *look::ring().end()
-                }
-                _ => 1.0,
+    let skins: Vec<_> = look::prepared()
+        .map(|(skin, image)| {
+            let crop = if skin.finish == Finish::Grouted {
+                *look::ring().end()
+            } else {
+                1.0
             };
-            let texture = images.add(fire(image, skin));
+            let texture = images.add(image);
             let alpha_mode = if skin.finish == Finish::Sprite {
                 AlphaMode2d::Blend
             } else {
@@ -4638,7 +4585,7 @@ mod tests {
     fn the_material_response_colour_is_linear_amber() {
         let srgb = Glaze::Amber.color().to_srgba();
         let expected =
-            [srgb.red, srgb.green, srgb.blue].map(|c| to_linear((c * 255.0).round() as u8));
+            [srgb.red, srgb.green, srgb.blue].map(|c| look::to_linear((c * 255.0).round() as u8));
         let full = response(sim::ActivationEnergy::FULL.level());
         assert_eq!(full.x, 1.0);
         assert_eq!(response(0).x, 0.0);

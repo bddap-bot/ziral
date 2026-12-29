@@ -2,6 +2,7 @@ use crate::sim::{ArmLength, AtomKind, BondKind, GlyphKind, Hex, Instr, Machine, 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, Image, ImageSampler, ImageType};
 use bevy::prelude::Color;
+use bevy::render::render_resource::TextureFormat;
 use std::ops::RangeInclusive;
 use ziral_editor::keys::KEYS;
 
@@ -167,8 +168,12 @@ pub const GROUT: Skin = skin!("textures/grout");
 
 impl Skin {
     pub fn decode(self) -> Image {
+        self.decode_png(self.png)
+    }
+
+    pub fn decode_png(self, png: &[u8]) -> Image {
         Image::from_buffer(
-            self.png,
+            png,
             ImageType::Extension("png"),
             CompressedImageFormats::NONE,
             true,
@@ -177,6 +182,97 @@ impl Skin {
         )
         .unwrap_or_else(|e| panic!("{self:?} does not decode: {e}"))
     }
+}
+
+pub fn prepared() -> impl Iterator<Item = (Skin, Image)> {
+    let grout = GROUT.decode();
+    let bake = move |skin: Skin| (skin, prepare(skin, skin.decode(), || &grout));
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    {
+        use std::thread;
+        let skins = skins().collect::<Vec<_>>();
+        let workers = thread::available_parallelism().map_or(1, usize::from);
+        thread::scope(|scope| {
+            let batches = skins
+                .chunks(skins.len().div_ceil(workers))
+                .map(|batch| scope.spawn(|| batch.iter().copied().map(&bake).collect::<Vec<_>>()))
+                .collect::<Vec<_>>();
+            batches
+                .into_iter()
+                .map(|batch| batch.join().unwrap())
+                .collect::<Vec<_>>()
+        })
+        .into_iter()
+        .flatten()
+    }
+    #[cfg(any(not(debug_assertions), target_arch = "wasm32"))]
+    skins().map(bake)
+}
+
+pub fn to_linear(byte: u8) -> f32 {
+    let c = f32::from(byte) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn to_srgb(linear: f32) -> u8 {
+    let c = if linear <= 0.003_130_8 {
+        linear * 12.92
+    } else {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    };
+    (c * 255.0).round() as u8
+}
+
+pub fn prepare<'a>(skin: Skin, mut image: Image, grout: impl FnOnce() -> &'a Image) -> Image {
+    if skin.finish == Finish::Grouted {
+        self::grout(&mut image, grout());
+    }
+    fire(image, skin)
+}
+
+fn fire(mut image: Image, skin: Skin) -> Image {
+    assert_eq!(
+        image.texture_descriptor.format,
+        TextureFormat::Rgba8UnormSrgb,
+        "{skin:?} must decode to rgba8"
+    );
+    let linear: [f32; 256] = std::array::from_fn(|b| to_linear(b as u8));
+    let (mut w, mut h) = (image.width() as usize, image.height() as usize);
+    let mut data = image
+        .data
+        .take()
+        .expect("a decoded image carries its pixels");
+    let mut start = 0;
+    let mut levels = 1;
+    while w > 1 && h > 1 {
+        let (nw, nh) = (w / 2, h / 2);
+        let level = &data[start..start + w * h * 4];
+        let mut next = Vec::with_capacity(nw * nh * 4);
+        for y in 0..nh {
+            for x in 0..nw {
+                for c in 0..4 {
+                    let at = |dx: usize, dy: usize| level[((2 * y + dy) * w + 2 * x + dx) * 4 + c];
+                    let four = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
+                    next.push(if c == 3 {
+                        (four.iter().map(|a| u32::from(*a)).sum::<u32>() / 4) as u8
+                    } else {
+                        to_srgb(four.iter().map(|a| linear[usize::from(*a)]).sum::<f32>() / 4.0)
+                    });
+                }
+            }
+        }
+        start += w * h * 4;
+        data.extend_from_slice(&next);
+        (w, h) = (nw, nh);
+        levels += 1;
+    }
+    image.data = Some(data);
+    image.texture_descriptor.mip_level_count = levels;
+    image
 }
 
 pub fn tile(h: Hex, inside: bool) -> Skin {
@@ -398,13 +494,13 @@ pub(crate) mod tests {
         assert!(w >= side && h >= side, "{skin:?} is under {side} px");
         let mut sums = vec![0f32; side * side * 3];
         let mut counts = vec![0f32; side * side];
-        let clay = [0xD8, 0xC3, 0xA5].map(crate::to_linear);
+        let clay = [0xD8, 0xC3, 0xA5].map(to_linear);
         for y in 0..h {
             for x in 0..w {
                 let cell = (y * side / h) * side + x * side / w;
                 let alpha = f32::from(data[(y * w + x) * 4 + 3]) / 255.0;
                 for c in 0..3 {
-                    let color = crate::to_linear(data[(y * w + x) * 4 + c]);
+                    let color = to_linear(data[(y * w + x) * 4 + c]);
                     sums[cell * 3 + c] += alpha * color + (1.0 - alpha) * clay[c];
                 }
                 counts[cell] += 1.0;
@@ -412,12 +508,12 @@ pub(crate) mod tests {
         }
         sums.iter()
             .enumerate()
-            .map(|(i, s)| f32::from(crate::to_srgb(s / counts[i / 3])) / 255.0)
+            .map(|(i, s)| f32::from(to_srgb(s / counts[i / 3])) / 255.0)
             .collect()
     }
 
     fn sampled(skin: Skin, side: usize) -> Vec<[f32; 4]> {
-        let image = crate::fire(skin.decode(), skin);
+        let image = fire(skin.decode(), skin);
         let (width, height) = (image.width() as usize, image.height() as usize);
         let data = image.data.unwrap();
         let lod = (width as f32 / side as f32).log2();
@@ -444,7 +540,7 @@ pub(crate) mod tests {
                 if channel == 3 {
                     f32::from(value) / 255.0
                 } else {
-                    crate::to_linear(value)
+                    to_linear(value)
                 }
             };
             let top = at(left, top) * (1.0 - across) + at(right, top) * across;
@@ -460,7 +556,7 @@ pub(crate) mod tests {
                     if channel == 3 {
                         linear
                     } else {
-                        f32::from(crate::to_srgb(linear)) / 255.0
+                        f32::from(to_srgb(linear)) / 255.0
                     }
                 })
             })

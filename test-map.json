@@ -201,6 +201,7 @@
     {
       "paths": [
         "**/*.rs",
+        "src/zoom.txt",
         "Cargo.toml",
         "editor/Cargo.toml",
         "sim/Cargo.toml",
