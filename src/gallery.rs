@@ -73,19 +73,27 @@ fn scenes() -> Vec<Scene> {
                 world
                     .sim
                     .arms
-                    .push(Arm::new(length, ORIGIN, 0, vec![Instr::Wait]))
+                    .push(Arm::new(length, ORIGIN, Direction::East, vec![Instr::Wait]))
             }
             Machine::Glyph(kind @ GlyphKind::Fuse) => {
-                world.sim.glyphs.push(Some(Glyph::new(kind, ORIGIN, 3)))
+                world
+                    .sim
+                    .glyphs
+                    .push(Some(Glyph::new(kind, ORIGIN, Direction::West)))
             }
-            Machine::Glyph(kind) => world.sim.glyphs.push(Some(Glyph::new(kind, ORIGIN, 0))),
+            Machine::Glyph(kind) => {
+                world
+                    .sim
+                    .glyphs
+                    .push(Some(Glyph::new(kind, ORIGIN, Direction::East)))
+            }
         }
         if machine == Machine::Glyph(GlyphKind::Converter(sim::AtomKind::Amber)) {
             world.sim = Sim::empty();
             world.sim.glyphs.push(Some(Glyph::new(
                 GlyphKind::Converter(sim::AtomKind::Amber),
                 Hex::new(-3, 0),
-                0,
+                Direction::East,
             )));
             let input = sim::fixture(machine).sim;
             world.sim.place(&input, ORIGIN);
@@ -105,7 +113,7 @@ fn scenes() -> Vec<Scene> {
     arm.sim.arms.push(Arm::new(
         ArmLength::One,
         ORIGIN,
-        0,
+        Direction::East,
         vec![Instr::Rot(Spin::Ccw), Instr::Wait, Instr::Wait],
     ));
     arm.edit().reset_interpolation();

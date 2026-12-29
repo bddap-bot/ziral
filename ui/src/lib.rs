@@ -1,5 +1,6 @@
 //! Palette, tape, manual and card cameras.
 use ziral_sim::sim;
+use ziral_sim::sim::Direction;
 use ziral_visual::*;
 
 use bevy::camera::{RenderTarget, ScalingMode};
@@ -50,12 +51,12 @@ const MANUAL_SLOTS: [(Instr, f32, f32); 13] = [
     (Instr::Pivot(Spin::Ccw), 96.0, 336.0),
     (Instr::Pivot(Spin::Cw), 544.0, 336.0),
     (Instr::Wait, 96.0, 472.0),
-    (Instr::Move(5), 96.0, 608.0),
-    (Instr::Move(4), 544.0, 608.0),
-    (Instr::Move(0), 96.0, 744.0),
-    (Instr::Move(3), 544.0, 744.0),
-    (Instr::Move(1), 96.0, 880.0),
-    (Instr::Move(2), 544.0, 880.0),
+    (Instr::Move(Direction::NorthEast), 96.0, 608.0),
+    (Instr::Move(Direction::NorthWest), 544.0, 608.0),
+    (Instr::Move(Direction::East), 96.0, 744.0),
+    (Instr::Move(Direction::West), 544.0, 744.0),
+    (Instr::Move(Direction::SouthEast), 96.0, 880.0),
+    (Instr::Move(Direction::SouthWest), 544.0, 880.0),
 ];
 
 #[derive(Clone, Copy, Component)]

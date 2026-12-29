@@ -3,4 +3,5 @@
 #![forbid(unsafe_code)]
 
 pub mod form;
+pub mod geometry;
 pub mod sim;

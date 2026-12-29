@@ -291,9 +291,12 @@ mod tests {
         for value in [f32::MAX, 1e30, 1_000_001.0, -1_000_001.0, -1e30, f32::MIN] {
             for point in [Vec2::new(value, 0.0), Vec2::new(0.0, value)] {
                 let mut initial = Sim::empty();
-                initial
-                    .arms
-                    .push(Arm::new(ArmLength::One, Hex::new(-10, -10), 0, Vec::new()));
+                initial.arms.push(Arm::new(
+                    ArmLength::One,
+                    Hex::new(-10, -10),
+                    ziral_sim::sim::Direction::East,
+                    Vec::new(),
+                ));
                 record.inputs = vec![
                     (0.0, Input::Restore(Box::new(initial))),
                     (0.0, Input::Key(KeyCode::Space, false)),

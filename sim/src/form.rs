@@ -1,3 +1,4 @@
+use crate::sim::Direction;
 use crate::sim::{
     Arm, ArmLength, Atom, AtomKind, Bond, BondKind, DIRS, Glyph, GlyphKind, Hex, Instr, Item,
     MAX_COMPOUND_ATOMS, Machine, Sim, Spin, Tier,
@@ -75,27 +76,27 @@ pub const RECIPES: [(Item, &str); 29] = [
     ),
     (Item::Token(Instr::Wait), "B0,0 C0,1 B0,2 0,0-0,1 0,1-0,2"),
     (
-        Item::Token(Instr::Move(0)),
+        Item::Token(Instr::Move(Direction::East)),
         "B0,0 B0,1 C1,0 0,0-0,1 0,1-1,0",
     ),
     (
-        Item::Token(Instr::Move(1)),
+        Item::Token(Instr::Move(Direction::SouthEast)),
         "B0,0 B0,1 C1,1 0,0-0,1 0,1-1,1",
     ),
     (
-        Item::Token(Instr::Move(2)),
+        Item::Token(Instr::Move(Direction::SouthWest)),
         "B0,0 B0,1 C0,2 0,0=0,1 0,1-0,2",
     ),
     (
-        Item::Token(Instr::Move(3)),
+        Item::Token(Instr::Move(Direction::West)),
         "B0,0 B0,1 C1,1 0,0=0,1 0,1-1,1",
     ),
     (
-        Item::Token(Instr::Move(4)),
+        Item::Token(Instr::Move(Direction::NorthWest)),
         "B0,0 B0,1 C1,0 0,0=0,1 0,1-1,0",
     ),
     (
-        Item::Token(Instr::Move(5)),
+        Item::Token(Instr::Move(Direction::NorthEast)),
         "B0,0 B0,1 C0,2 0,0-0,1 0,1-0,2",
     ),
     (
@@ -197,8 +198,6 @@ pub enum FragmentError {
     Portal,
     /// It holds a machine that a player cannot place.
     Unplaceable(GlyphKind),
-    /// A machine faces, or an arm's tape moves it, in none of the six directions.
-    Direction(usize),
     /// A machine at this cell reaches past the end of the grid.
     OutsideGrid(Hex),
     /// A bond joins an atom to itself, to nothing, or to an atom it is already bonded to.
@@ -214,7 +213,6 @@ impl fmt::Display for FragmentError {
         match self {
             Self::Portal => f.write_str("a portal cannot be copied"),
             Self::Unplaceable(kind) => write!(f, "{kind:?} cannot be copied"),
-            Self::Direction(dir) => write!(f, "{dir} is not one of six directions"),
             Self::OutsideGrid(at) => {
                 write!(f, "the machine at {} reaches outside the grid", cell(*at))
             }
@@ -476,16 +474,16 @@ fn machine_name(kind: GlyphKind) -> &'static str {
     }
 }
 
-fn footprint_fits(kind: GlyphKind, at: Hex, dir: usize) -> bool {
+fn footprint_fits(kind: GlyphKind, at: Hex, dir: Direction) -> bool {
     kind.cells().iter().all(|cell| {
-        let offset = cell.turned(dir);
+        let offset = cell.turned(dir as usize);
         at.q.checked_add(offset.q).is_some() && at.r.checked_add(offset.r).is_some()
     })
 }
 
 fn reach(arm: &Arm) -> Result<Hex, FragmentError> {
     arm.pivot
-        .checked_add(DIRS[arm.dir].scale(arm.length.cells()))
+        .checked_add(arm.dir.step().scale(arm.length.cells()))
         .ok_or(FragmentError::OutsideGrid(arm.pivot))
 }
 
@@ -502,21 +500,11 @@ fn validate_fragment(sim: &Sim) -> Result<(), FragmentError> {
         ) {
             return Err(FragmentError::Unplaceable(glyph.kind));
         }
-        if glyph.dir >= 6 {
-            return Err(FragmentError::Direction(glyph.dir));
-        }
         if !footprint_fits(glyph.kind, glyph.at, glyph.dir) {
             return Err(FragmentError::OutsideGrid(glyph.at));
         }
     }
     for arm in &sim.arms {
-        let moves = arm.tape.iter().filter_map(|instr| match instr {
-            Instr::Move(dir) => Some(*dir),
-            _ => None,
-        });
-        if let Some(dir) = moves.chain([arm.dir]).find(|dir| *dir >= 6) {
-            return Err(FragmentError::Direction(dir));
-        }
         reach(arm)?;
     }
     let missing = |id: usize| sim.atoms.get(id).and_then(Option::as_ref).is_none();
@@ -573,13 +561,12 @@ fn instruction_letter(instr: Instr) -> char {
         Instr::Pivot(Spin::Ccw) => 'Q',
         Instr::Pivot(Spin::Cw) => 'E',
         Instr::Wait => 'X',
-        Instr::Move(0) => 'w',
-        Instr::Move(1) => 'e',
-        Instr::Move(2) => 'c',
-        Instr::Move(3) => 'x',
-        Instr::Move(4) => 'z',
-        Instr::Move(5) => 'q',
-        Instr::Move(_) => unreachable!("six move directions"),
+        Instr::Move(Direction::East) => 'w',
+        Instr::Move(Direction::SouthEast) => 'e',
+        Instr::Move(Direction::SouthWest) => 'c',
+        Instr::Move(Direction::West) => 'x',
+        Instr::Move(Direction::NorthWest) => 'z',
+        Instr::Move(Direction::NorthEast) => 'q',
     }
 }
 
@@ -592,12 +579,12 @@ fn instruction(letter: char) -> Option<Instr> {
         'Q' => Some(Instr::Pivot(Spin::Ccw)),
         'E' => Some(Instr::Pivot(Spin::Cw)),
         'X' => Some(Instr::Wait),
-        'w' => Some(Instr::Move(0)),
-        'e' => Some(Instr::Move(1)),
-        'c' => Some(Instr::Move(2)),
-        'x' => Some(Instr::Move(3)),
-        'z' => Some(Instr::Move(4)),
-        'q' => Some(Instr::Move(5)),
+        'w' => Some(Instr::Move(Direction::East)),
+        'e' => Some(Instr::Move(Direction::SouthEast)),
+        'c' => Some(Instr::Move(Direction::SouthWest)),
+        'x' => Some(Instr::Move(Direction::West)),
+        'z' => Some(Instr::Move(Direction::NorthWest)),
+        'q' => Some(Instr::Move(Direction::NorthEast)),
         _ => None,
     }
 }
@@ -606,7 +593,7 @@ fn machine_lines(sim: &Sim) -> Vec<String> {
     sim.glyphs
         .iter()
         .flatten()
-        .map(|g| format!("{} {} {}", machine_name(g.kind), cell(g.at), g.dir))
+        .map(|g| format!("{} {} {}", machine_name(g.kind), cell(g.at), g.dir as usize))
         .chain(sim.arms.iter().map(|a| {
             let tape = if a.tape.is_empty() {
                 "-".to_string()
@@ -617,7 +604,7 @@ fn machine_lines(sim: &Sim) -> Vec<String> {
                 "arm {} {} {} {tape} {}",
                 a.length.cells(),
                 cell(a.pivot),
-                a.dir,
+                a.dir as usize,
                 a.pc
             )
         }))
@@ -722,7 +709,7 @@ fn posed(sim: &Sim, turn: usize) -> Result<Sim, FragmentError> {
         .arms
         .iter()
         .map(|a| {
-            let mut arm = Arm::new(a.length, at(a.pivot)?, (a.dir + turn) % 6, a.tape.clone());
+            let mut arm = Arm::new(a.length, at(a.pivot)?, a.dir.rotated(turn), a.tape.clone());
             arm.pc = a.pc;
             Ok(arm)
         })
@@ -731,7 +718,7 @@ fn posed(sim: &Sim, turn: usize) -> Result<Sim, FragmentError> {
         .glyphs
         .iter()
         .flatten()
-        .map(|g| Ok(Some(Glyph::new(g.kind, at(g.at)?, (g.dir + turn) % 6))))
+        .map(|g| Ok(Some(Glyph::new(g.kind, at(g.at)?, g.dir.rotated(turn)))))
         .collect::<Result<_, _>>()?;
     for (atom, id) in posed.atoms.iter_mut().flatten().zip(ids) {
         atom.pos = at(sim.atoms[id].unwrap().pos)?;
@@ -759,9 +746,9 @@ fn parse_cell(text: &str) -> Result<Hex, ParseError> {
         .ok_or_else(|| unexpected(text, "a cell"))
 }
 
-fn parse_turn(text: &str) -> Result<usize, ParseError> {
+fn parse_turn(text: &str) -> Result<Direction, ParseError> {
     number(text)
-        .filter(|dir| *dir < 6)
+        .and_then(|index: usize| Direction::try_from(index).ok())
         .ok_or_else(|| unexpected(text, "one of six turns"))
 }
 
@@ -1037,13 +1024,20 @@ mod tests {
     #[test]
     fn a_fragment_with_two_machines_a_mid_program_tape_and_a_compound_round_trips_byte_equal() {
         let mut sim = Sim::empty();
-        sim.glyphs
-            .push(Some(Glyph::new(GlyphKind::Bonder, Hex::new(-2, 3), 5)));
+        sim.glyphs.push(Some(Glyph::new(
+            GlyphKind::Bonder,
+            Hex::new(-2, 3),
+            Direction::NorthEast,
+        )));
         let mut arm = Arm::new(
             ArmLength::One,
             Hex::new(4, -1),
-            2,
-            vec![Instr::Grab, Instr::Move(4), Instr::Rot(Spin::Cw)],
+            Direction::SouthWest,
+            vec![
+                Instr::Grab,
+                Instr::Move(Direction::NorthWest),
+                Instr::Rot(Spin::Cw),
+            ],
         );
         arm.pc = 17;
         sim.arms.push(arm);
@@ -1084,9 +1078,11 @@ mod tests {
         assert_eq!(text, "");
         assert_eq!(text.parse::<Fragment>().unwrap().into_sim(), Sim::empty());
         let mut source = Sim::empty();
-        source
-            .glyphs
-            .push(Some(Glyph::new(GlyphKind::Source, Hex::new(0, 0), 0)));
+        source.glyphs.push(Some(Glyph::new(
+            GlyphKind::Source,
+            Hex::new(0, 0),
+            Direction::East,
+        )));
         assert_eq!(
             Fragment::of(&source).unwrap_err(),
             FragmentError::Unplaceable(GlyphKind::Source)
@@ -1126,20 +1122,26 @@ mod tests {
     #[test]
     fn fragment_round_trip_preserves_machine_execution_order() {
         let mut sim = Sim::empty();
-        sim.glyphs
-            .push(Some(Glyph::new(GlyphKind::SecondBond, Hex::new(7, 4), 3)));
-        sim.glyphs
-            .push(Some(Glyph::new(GlyphKind::Bonder, Hex::new(0, 0), 0)));
+        sim.glyphs.push(Some(Glyph::new(
+            GlyphKind::SecondBond,
+            Hex::new(7, 4),
+            Direction::West,
+        )));
+        sim.glyphs.push(Some(Glyph::new(
+            GlyphKind::Bonder,
+            Hex::new(0, 0),
+            Direction::East,
+        )));
         sim.arms.push(Arm::new(
             ArmLength::One,
             Hex::new(8, 6),
-            2,
+            Direction::SouthWest,
             vec![Instr::Wait],
         ));
         sim.arms.push(Arm::new(
             ArmLength::One,
             Hex::new(1, 2),
-            1,
+            Direction::SouthEast,
             vec![Instr::Grab],
         ));
 

@@ -1,4 +1,5 @@
 use std::ops::{Add, Sub};
+use ziral_sim::sim::Direction;
 use ziral_sim::{form, sim};
 
 use form::{ATOM_ROUTES, AtomRoute, Form, RECIPES, atom_route};
@@ -16,12 +17,12 @@ const TOKENS: [Instr; 13] = [
     Instr::Pivot(Spin::Ccw),
     Instr::Pivot(Spin::Cw),
     Instr::Wait,
-    Instr::Move(0),
-    Instr::Move(1),
-    Instr::Move(2),
-    Instr::Move(3),
-    Instr::Move(4),
-    Instr::Move(5),
+    Instr::Move(Direction::East),
+    Instr::Move(Direction::SouthEast),
+    Instr::Move(Direction::SouthWest),
+    Instr::Move(Direction::West),
+    Instr::Move(Direction::NorthWest),
+    Instr::Move(Direction::NorthEast),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -360,7 +361,7 @@ fn prove_start_item(item: Item, premises: &[Fact]) -> Result<Fact, String> {
         .ok_or_else(|| format!("the starting world has no {wanted:?}"))
 }
 
-fn take_glyph(sim: &mut Sim, kind: GlyphKind, at: Hex, dir: usize) -> Result<usize, String> {
+fn take_glyph(sim: &mut Sim, kind: GlyphKind, at: Hex, dir: Direction) -> Result<usize, String> {
     let item = Item::Machine(Machine::Glyph(kind));
     if !sim.inventory.spend(item) {
         return Err(format!("{item:?} was not granted"));
@@ -376,10 +377,11 @@ fn return_glyph(sim: &mut Sim, index: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn direction(from: Hex, to: Hex) -> Result<usize, String> {
+fn direction(from: Hex, to: Hex) -> Result<Direction, String> {
     let delta = to.sub(from);
-    DIRS.iter()
-        .position(|step| *step == delta)
+    Direction::ALL
+        .into_iter()
+        .find(|dir| dir.step() == delta)
         .ok_or_else(|| format!("{from:?} and {to:?} are not adjacent"))
 }
 
@@ -412,7 +414,7 @@ fn write_second(sim: &mut Sim, premises: &[Fact], a: usize, b: usize) -> Result<
         .pos;
     let placement = DIRS.iter().flat_map(|step| {
         let at = a_pos.add(*step);
-        (0..DIRS.len()).map(move |dir| (at, dir))
+        Direction::ALL.into_iter().map(move |dir| (at, dir))
     });
     let (at, dir) = placement
         .filter(|(at, _)| sim.atom_at(*at).is_none())
@@ -503,7 +505,7 @@ fn prove_item(item: Item, premises: &[Fact]) -> Result<Fact, String> {
         grant_compound(&mut compound, premises, text, 0, ORIGIN)?;
         let mut sim = Sim::empty();
         sim.glyphs
-            .push(Some(Glyph::new(GlyphKind::Source, ORIGIN, 0)));
+            .push(Some(Glyph::new(GlyphKind::Source, ORIGIN, Direction::East)));
         let events = sim
             .upgrade(0, &compound)
             .ok_or_else(|| "the placed source refused its upgrade compound".to_string())?;
@@ -519,7 +521,7 @@ fn prove_item(item: Item, premises: &[Fact]) -> Result<Fact, String> {
     let mut sim = Sim::empty();
     grant_compound(&mut sim, premises, text, 0, ORIGIN)?;
     grant_item(&mut sim, premises, output)?;
-    take_glyph(&mut sim, GlyphKind::Output(tier), centre, 0)?;
+    take_glyph(&mut sim, GlyphKind::Output(tier), centre, Direction::East)?;
     sim.step();
     let count = sim.inventory.count(item);
     (count == Some(1) && sim.atoms.iter().all(Option::is_none))
@@ -535,7 +537,7 @@ fn prove_atom(kind: AtomKind, premises: &[Fact]) -> Result<Fact, String> {
         let machine = Item::Machine(Machine::Glyph(GlyphKind::Resonator));
         let mut sim = Sim::empty();
         grant_item(&mut sim, premises, machine)?;
-        take_glyph(&mut sim, GlyphKind::Resonator, ORIGIN, 0)?;
+        take_glyph(&mut sim, GlyphKind::Resonator, ORIGIN, Direction::East)?;
         let mut ids = Vec::new();
         for pos in [ORIGIN, DIRS[0]] {
             ids.push(grant_atom(
@@ -566,18 +568,23 @@ fn prove_atom(kind: AtomKind, premises: &[Fact]) -> Result<Fact, String> {
     let form: Form = text
         .parse()
         .map_err(|reason| format!("{text:?}: {reason}"))?;
-    let glyph = Glyph::new(GlyphKind::Converter(kind), ORIGIN, 0);
+    let glyph = Glyph::new(GlyphKind::Converter(kind), ORIGIN, Direction::East);
     let (turn, at) = alignment(&form, glyph)?;
     let mut sim = Sim::empty();
     grant_compound(&mut sim, premises, text, turn, at)?;
     grant_item(&mut sim, premises, converter)?;
-    take_glyph(&mut sim, GlyphKind::Converter(kind), ORIGIN, 0)?;
+    take_glyph(
+        &mut sim,
+        GlyphKind::Converter(kind),
+        ORIGIN,
+        Direction::East,
+    )?;
     sim.step();
     let atoms: Vec<Atom> = sim.atoms.iter().flatten().copied().collect();
     let pos = glyph
         .kind
         .product()
-        .map(|offset| glyph.at.add(offset.turned(glyph.dir)))
+        .map(|offset| glyph.at.add(offset.turned(glyph.dir as usize)))
         .ok_or_else(|| format!("the {kind:?} converter has no output"))?;
     (atoms == [Atom { kind, pos }])
         .then_some(Fact::Atom(kind))
@@ -591,7 +598,7 @@ fn prove_fused(premises: &[Fact]) -> Result<Fact, String> {
         premises,
         Item::Machine(Machine::Glyph(GlyphKind::Fuse)),
     )?;
-    take_glyph(&mut sim, GlyphKind::Fuse, ORIGIN, 2)?;
+    take_glyph(&mut sim, GlyphKind::Fuse, ORIGIN, Direction::SouthWest)?;
     grant_compound(&mut sim, premises, FUSE_CHAIN, 0, ORIGIN)?;
     let cradle = DIRS[3];
     let input = grant_atom(
@@ -621,7 +628,7 @@ fn prove_reified(kind: AtomKind, premises: &[Fact]) -> Result<Fact, String> {
     let (target, centre) = reification_target(kind)?;
     let mut sim = construct(&target, premises)?;
     grant_item(&mut sim, premises, Item::Machine(machine))?;
-    take_glyph(&mut sim, GlyphKind::Reification, centre, 0)?;
+    take_glyph(&mut sim, GlyphKind::Reification, centre, Direction::East)?;
     sim.step();
     let item = Item::Atom(kind);
     (sim.inventory.count(item) == Some(1) && sim.atoms.iter().all(Option::is_none))

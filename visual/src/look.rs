@@ -5,6 +5,7 @@ use bevy::prelude::Color;
 use bevy::render::render_resource::TextureFormat;
 use std::ops::RangeInclusive;
 use ziral_editor::keys::KEYS;
+use ziral_sim::sim::Direction;
 
 const FACE: f32 = 458.0 / 512.0;
 const STROKE: f32 = 34.0 / 512.0;
@@ -426,13 +427,12 @@ pub const fn symbol(instr: Instr) -> Skin {
         Instr::Pivot(Spin::Ccw) => skin!("symbols/q"),
         Instr::Pivot(Spin::Cw) => skin!("symbols/e"),
         Instr::Wait => skin!("symbols/x"),
-        Instr::Move(0) => skin!("symbols/shift-w"),
-        Instr::Move(1) => skin!("symbols/shift-e"),
-        Instr::Move(2) => skin!("symbols/shift-c"),
-        Instr::Move(3) => skin!("symbols/shift-x"),
-        Instr::Move(4) => skin!("symbols/shift-z"),
-        Instr::Move(5) => skin!("symbols/shift-q"),
-        Instr::Move(_) => panic!("a move has one of six directions"),
+        Instr::Move(Direction::East) => skin!("symbols/shift-w"),
+        Instr::Move(Direction::SouthEast) => skin!("symbols/shift-e"),
+        Instr::Move(Direction::SouthWest) => skin!("symbols/shift-c"),
+        Instr::Move(Direction::West) => skin!("symbols/shift-x"),
+        Instr::Move(Direction::NorthWest) => skin!("symbols/shift-z"),
+        Instr::Move(Direction::NorthEast) => skin!("symbols/shift-q"),
     };
     skin.finish = Finish::Sprite;
     skin

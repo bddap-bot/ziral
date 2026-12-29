@@ -20,7 +20,9 @@ use bevy::prelude::*;
 use bevy::ui::IsDefaultUiCamera;
 use bevy::window::{CursorLeft, PrimaryWindow};
 use form::Fragment;
-use sim::{Arm, ArmLength, DIRS, Glyph, GlyphKind, Hex, Instr, Item, Machine, ORIGIN, Sim};
+use sim::{
+    Arm, ArmLength, DIRS, Direction, Glyph, GlyphKind, Hex, Instr, Item, Machine, ORIGIN, Sim,
+};
 use ziral_editor::{
     card::{ItemTarget, card_item},
     edit::ClipboardRequest,
@@ -1764,14 +1766,17 @@ mod tests {
     #[test]
     fn dropping_the_source_upgrade_consumes_it_once_and_refusal_pops_back_byte_equal() {
         for blocked in [false, true] {
-            let mut w = lone(vec![Glyph::new(GlyphKind::Source, ORIGIN, 0)], vec![]);
+            let mut w = lone(
+                vec![Glyph::new(GlyphKind::Source, ORIGIN, Direction::East)],
+                vec![],
+            );
             let home = Hex::new(8, 0);
             let set = form::source_upgrade().sim();
             w.sim.place(&set, home);
             if blocked {
                 w.sim
                     .arms
-                    .push(Arm::new(ArmLength::One, DIRS[0], 0, vec![]));
+                    .push(Arm::new(ArmLength::One, DIRS[0], Direction::East, vec![]));
             }
             let before = serde_json::to_vec(&w.sim).unwrap();
             let id = w
@@ -2137,7 +2142,7 @@ mod tests {
                     world.edit().refill();
                     match (case / 2) % 3 {
                         0 => {
-                            world.sim.arms.push(Arm::new(ArmLength::One, ORIGIN, 0, tape));
+                            world.sim.arms.push(Arm::new(ArmLength::One, ORIGIN, Direction::East, tape));
                             world.edit().reset_interpolation();
                             world.pick(vec![Id::Arm(0)]);
                         }
@@ -2149,7 +2154,7 @@ mod tests {
                         }
                         _ => {
                             let mut set = Sim::empty();
-                            set.arms.push(Arm::new(ArmLength::One, ORIGIN, 0, tape));
+                            set.arms.push(Arm::new(ArmLength::One, ORIGIN, Direction::East, tape));
                             assert!(world.edit().paste_text(&Fragment::of(&set).unwrap().to_string()));
                             world.edit().release(Some(ORIGIN));
                         }
@@ -2390,7 +2395,7 @@ mod tests {
         w.edit()
             .lift(fresh(Item::Machine(Machine::Glyph(GlyphKind::Bonder))));
         w.edit().place(Some(at));
-        let placed = Some(bonder(at, 0));
+        let placed = Some(bonder(at, Direction::East));
         assert_eq!(w.sim.glyphs.last().copied(), Some(placed));
         assert_eq!(w.shown().glyphs.last().copied(), Some(placed));
         assert_eq!(w.view().ghosts(), 2);
@@ -2454,9 +2459,15 @@ mod tests {
     #[test]
     fn the_overlap_scene_refuses_the_first_drop_and_lands_the_second() {
         let w = played("overlap", 70);
-        assert_eq!(w.sim.glyphs[0], Some(bonder(Hex::new(-3, 0), 0)));
+        assert_eq!(
+            w.sim.glyphs[0],
+            Some(bonder(Hex::new(-3, 0), Direction::East))
+        );
         let w = played("overlap", 130);
-        assert_eq!(w.sim.glyphs[0], Some(bonder(Hex::new(-1, 0), 0)));
+        assert_eq!(
+            w.sim.glyphs[0],
+            Some(bonder(Hex::new(-1, 0), Direction::East))
+        );
         assert_eq!(w.sim.glyphs.len(), 2);
     }
 
@@ -2466,7 +2477,10 @@ mod tests {
         assert_eq!(w.sim.arms[0].pivot, Hex::new(2, 0));
         let w = played("base", 130);
         assert_eq!(w.sim.arms[0].pivot, ORIGIN);
-        assert_eq!(w.sim.glyphs[0], Some(bonder(Hex::new(-2, 0), 0)));
+        assert_eq!(
+            w.sim.glyphs[0],
+            Some(bonder(Hex::new(-2, 0), Direction::East))
+        );
     }
 
     #[test]
@@ -3239,7 +3253,10 @@ mod tests {
     #[test]
     fn the_refuse_scene_refuses_its_first_paste_and_pays_for_its_second_after_a_delete() {
         let w = played("refuse", 120);
-        assert_eq!(w.sim.glyphs, vec![Some(bonder(Hex::new(-2, 0), 0))]);
+        assert_eq!(
+            w.sim.glyphs,
+            vec![Some(bonder(Hex::new(-2, 0), Direction::East))]
+        );
         assert_eq!(w.sim.arms.len(), 1);
         assert_eq!((count(&w, ARM), count(&w, GRAB)), (1, 1));
         assert_eq!(
@@ -3256,7 +3273,10 @@ mod tests {
         assert_eq!(count(&w, BONDER), 1);
         let w = played("refuse", 240);
         assert_eq!(*w.refused(), None);
-        assert_eq!(w.sim.glyphs, vec![Some(bonder(Hex::new(2, -1), 2))]);
+        assert_eq!(
+            w.sim.glyphs,
+            vec![Some(bonder(Hex::new(2, -1), Direction::SouthWest))]
+        );
         assert_eq!(w.sim.arms.len(), 2);
         assert_eq!(w.sim.arms[1].tape, vec![Instr::Grab]);
         assert_eq!(

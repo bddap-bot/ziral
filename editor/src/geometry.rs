@@ -4,6 +4,7 @@ use bevy_math::Vec2;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
+use ziral_sim::sim::Direction;
 use ziral_sim::sim::{Arm, AtomKind, DIRS, GlyphKind, Hex, Machine, ORIGIN, Slot, Spin};
 
 /// The camera scale at which a card is drawn at its own size.
@@ -63,7 +64,7 @@ impl Viewport {
 
 /// The angle one step of `spin` turns a drawn machine.
 pub fn spin_angle(spin: Spin) -> f32 {
-    px(DIRS[0]).angle_to(px(DIRS[spin.turn(0)]))
+    px(DIRS[0]).angle_to(px(spin.turn(Direction::East).step()))
 }
 
 /// Rotation about `centre` by `angle`.
@@ -112,8 +113,8 @@ pub fn hex_at(p: Vec2) -> Hex {
 }
 
 /// The angle a machine facing `dir` is drawn at.
-pub fn facing(dir: usize) -> f32 {
-    px(DIRS[dir % 6]).to_angle()
+pub fn facing(dir: Direction) -> f32 {
+    px(dir.step()).to_angle()
 }
 
 /// What a cell of a machine is for.
@@ -138,7 +139,7 @@ pub fn footprint(item: Machine) -> Vec<Cell> {
             at: ORIGIN,
             role: Role::Body,
         }],
-        Machine::Arm(length) => Arm::new(length, ORIGIN, 0, Vec::new())
+        Machine::Arm(length) => Arm::new(length, ORIGIN, Direction::East, Vec::new())
             .cells()
             .into_iter()
             .enumerate()

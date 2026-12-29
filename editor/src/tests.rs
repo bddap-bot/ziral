@@ -13,6 +13,7 @@ use bevy_input::mouse::MouseButton;
 use bevy_math::Vec2;
 use std::ops::{Add, Sub};
 use ziral_sim::form::{self, Fragment, atom_machine, recipes};
+use ziral_sim::sim::Direction;
 use ziral_sim::sim::{
     self, Arm, ArmLength, Atom, AtomKind, Bond, BondKind, DIRS, Glyph, GlyphKind, Hex, Id, Instr,
     Item, Machine, ORIGIN, Short, Sim, Spin, Stall, Tier, fixture,
@@ -215,7 +216,7 @@ fn portal_machine_has_one_cell_one_first_tier_recipe_and_one_palette_row() {
     sim.glyphs.push(Some(Glyph::new(
         GlyphKind::Output(sim::Tier::One),
         ORIGIN,
-        0,
+        Direction::East,
     )));
     sim.step();
     assert_eq!(sim.inventory.count(item), Some(1));
@@ -376,8 +377,8 @@ fn portal_tile_blocks_placement_and_movement_only_in_its_world() {
     game.edit().sim.arms.push(Arm::new(
         ArmLength::One,
         sim::START_PORTAL.sub(DIRS[0]),
-        0,
-        vec![Instr::Move(0)],
+        Direction::East,
+        vec![Instr::Move(Direction::East)],
     ));
     game.advance(0.4);
     assert_eq!(game.sim().arms[0].pivot, sim::START_PORTAL.sub(DIRS[0]));
@@ -589,7 +590,10 @@ fn portal_save_rejects_interior_portal_cells() {
 
 #[test]
 fn a_pick_carrying_a_portal_with_the_upgrade_compound_onto_a_source_pops_back_whole() {
-    let mut w = lone(vec![Glyph::new(GlyphKind::Source, ORIGIN, 0)], vec![]);
+    let mut w = lone(
+        vec![Glyph::new(GlyphKind::Source, ORIGIN, Direction::East)],
+        vec![],
+    );
     w.running = false;
     let home = Hex::new(8, 0);
     w.sim.place(&form::source_upgrade().sim(), home);
@@ -610,7 +614,7 @@ fn a_pick_carrying_a_portal_with_the_upgrade_compound_onto_a_source_pops_back_wh
 #[test]
 fn every_upgrade_grab_point_rolls_back_sparse_ids_and_unrelated_bonds_exactly() {
     for grab in 0..5 {
-        for dir in 0..6 {
+        for dir in Direction::ALL {
             let source = Glyph::new(GlyphKind::Source, ORIGIN, dir);
             for target in source.cells() {
                 let mut w = lone(vec![source], vec![]);
@@ -623,7 +627,7 @@ fn every_upgrade_grab_point_rolls_back_sparse_ids_and_unrelated_bonds_exactly() 
                 w.sim.place(&form::source_upgrade().sim(), home);
                 pair(&mut w, Hex::new(-8, 1), BondKind::Single);
                 w.sim.consume(&[hole]);
-                w.sim.glyphs.push(Some(bonder(DIRS[0].turned(dir), dir)));
+                w.sim.glyphs.push(Some(bonder(dir.step(), dir)));
                 let before = serde_json::to_vec(&w.sim).unwrap();
                 let at = home.add(form::source_upgrade().atoms()[grab].0);
                 lift_at(&mut w, at);
@@ -641,11 +645,14 @@ fn pasted_source_upgrades_pay_inventory_only_after_growth_can_succeed() {
     let recipe = form::source_upgrade();
     for stocked in [0, 1, 2] {
         for blocked in [false, true] {
-            let mut w = lone(vec![Glyph::new(GlyphKind::Source, ORIGIN, 0)], vec![]);
+            let mut w = lone(
+                vec![Glyph::new(GlyphKind::Source, ORIGIN, Direction::East)],
+                vec![],
+            );
             if blocked {
                 w.sim
                     .arms
-                    .push(Arm::new(ArmLength::One, DIRS[0], 0, vec![]));
+                    .push(Arm::new(ArmLength::One, DIRS[0], Direction::East, vec![]));
             }
             if stocked > 0 {
                 for item in recipe.sim().bill() {
@@ -675,7 +682,10 @@ fn pasted_source_upgrades_pay_inventory_only_after_growth_can_succeed() {
 
 #[test]
 fn a_wrong_compound_dropped_on_the_source_stays_a_compound() {
-    let mut w = lone(vec![Glyph::new(GlyphKind::Source, ORIGIN, 0)], vec![]);
+    let mut w = lone(
+        vec![Glyph::new(GlyphKind::Source, ORIGIN, Direction::East)],
+        vec![],
+    );
     let home = Hex::new(8, 0);
     let mut wrong = form::source_upgrade().sim();
     wrong.atoms[0].as_mut().unwrap().kind = AtomKind::Base;
@@ -694,7 +704,7 @@ fn rotating_arm_with_atom(length: ArmLength) -> (Sim, Sim) {
     prev.arms.push(Arm::new(
         length,
         Hex::new(2, 1),
-        2,
+        Direction::SouthWest,
         vec![Instr::Rot(Spin::Cw)],
     ));
     prev.arms[0].holding = true;
@@ -731,7 +741,12 @@ fn every_arm_length_draws_its_hand_and_atom_through_its_full_arc() {
 
 #[test]
 fn a_long_arms_body_cells_are_all_hit_targets() {
-    let arm = Arm::new(ArmLength::Three, Hex::new(2, -1), 4, Vec::new());
+    let arm = Arm::new(
+        ArmLength::Three,
+        Hex::new(2, -1),
+        Direction::NorthWest,
+        Vec::new(),
+    );
     let expected = arm.cells();
     let mut sim = Sim::empty();
     sim.arms.push(arm);
@@ -745,17 +760,21 @@ fn between_ticks_only_the_turn_an_arm_just_ran_sweeps() {
     prev.arms.push(Arm::new(
         ArmLength::One,
         Hex::new(0, 0),
-        0,
+        Direction::East,
         vec![Instr::Pivot(Spin::Cw), Instr::Wait],
     ));
     prev.arms.push(Arm::new(
         ArmLength::One,
         Hex::new(4, 0),
-        0,
+        Direction::East,
         vec![Instr::Rot(Spin::Cw)],
     ));
-    prev.arms
-        .push(Arm::new(ArmLength::One, Hex::new(8, 0), 0, Vec::new()));
+    prev.arms.push(Arm::new(
+        ArmLength::One,
+        Hex::new(8, 0),
+        Direction::East,
+        Vec::new(),
+    ));
     for arm in &mut prev.arms {
         arm.holding = true;
         prev.atoms.push(Some(Atom {
@@ -795,7 +814,7 @@ fn mid_pivot_the_far_atom_sweeps_about_the_still_hand() {
     prev.arms.push(Arm::new(
         ArmLength::One,
         Hex::new(2, 1),
-        2,
+        Direction::SouthWest,
         vec![Instr::Pivot(Spin::Cw)],
     ));
     prev.arms[0].holding = true;
@@ -830,8 +849,11 @@ fn mid_pivot_the_far_atom_sweeps_about_the_still_hand() {
 #[test]
 fn what_a_glyph_makes_appears_only_when_the_transition_ends() {
     let mut prev = Sim::empty();
-    prev.glyphs
-        .push(Some(Glyph::new(GlyphKind::Source, Hex::new(0, 0), 0)));
+    prev.glyphs.push(Some(Glyph::new(
+        GlyphKind::Source,
+        Hex::new(0, 0),
+        Direction::East,
+    )));
     let mut cur = prev.clone();
     cur.step();
     assert!(Frame::between(&prev, &cur, 0.99).atoms.is_empty());
@@ -847,7 +869,7 @@ fn a_grab_closes_the_ring_over_the_transition() {
     prev.arms.push(Arm::new(
         ArmLength::One,
         Hex::new(0, 0),
-        0,
+        Direction::East,
         vec![Instr::Grab],
     ));
     prev.spawn(Atom {
@@ -973,7 +995,7 @@ fn the_centre_swing_holds_its_golden_shape() {
     }
 }
 
-fn held_dir(w: &World) -> usize {
+fn held_dir(w: &World) -> Direction {
     match &w.focus {
         Some(Focus::Hold { set, .. }) => set.arms[0].dir,
         other => panic!("not holding: {other:?}"),
@@ -982,7 +1004,7 @@ fn held_dir(w: &World) -> usize {
 
 #[test]
 fn a_drag_from_a_non_anchor_slot_moves_the_glyph_and_keeps_that_slot_under_the_cursor() {
-    let bonder = bonder(Hex::new(1, 1), 2);
+    let bonder = bonder(Hex::new(1, 1), Direction::SouthWest);
     let mut w = lone(vec![bonder], vec![]);
     let slot = bonder.slots().nth(1).unwrap();
     assert_ne!(slot, bonder.at);
@@ -999,13 +1021,16 @@ fn an_edge_grab_pins_the_whole_pick_through_zoom_motion_and_interrupted_turns() 
     for scale in [0.125, 1.0, 8.0] {
         for group in [false, true] {
             for slot in [0, 1] {
-                let glyph = bonder(Hex::new(3, -2), 4);
+                let glyph = bonder(Hex::new(3, -2), Direction::NorthWest);
                 let mut w = lone(vec![glyph], vec![]);
                 w.running = false;
                 if group {
-                    w.sim
-                        .arms
-                        .push(Arm::new(ArmLength::One, Hex::new(5, -2), 0, vec![]));
+                    w.sim.arms.push(Arm::new(
+                        ArmLength::One,
+                        Hex::new(5, -2),
+                        Direction::East,
+                        vec![],
+                    ));
                     w.sim.spawn(Atom {
                         kind: AtomKind::Base,
                         pos: Hex::new(5, -3),
@@ -1071,7 +1096,7 @@ fn an_edge_grab_pins_the_whole_pick_through_zoom_motion_and_interrupted_turns() 
 #[test]
 fn a_machine_drag_across_three_cells_draws_one_sprite_at_each_raw_pointer_position() {
     let from = Hex::new(-1, 0);
-    let mut w = lone(vec![bonder(from, 0)], vec![]);
+    let mut w = lone(vec![bonder(from, Direction::East)], vec![]);
     w.running = false;
     let mut gesture = w.press(px(from), px(from));
     let points = [
@@ -1096,7 +1121,7 @@ fn a_machine_drag_across_three_cells_draws_one_sprite_at_each_raw_pointer_positi
 
 #[test]
 fn the_origin_cell_draws_no_machine_while_its_machine_is_held() {
-    let mut w = lone(vec![bonder(ORIGIN, 0)], vec![]);
+    let mut w = lone(vec![bonder(ORIGIN, Direction::East)], vec![]);
     w.running = false;
     let mut gesture = w.press(px(ORIGIN), px(ORIGIN));
     let pointer = px(Hex::new(2, 0)) + Vec2::new(7.0, 3.0);
@@ -1112,8 +1137,8 @@ fn the_origin_cell_draws_no_machine_while_its_machine_is_held() {
 
 #[test]
 fn a_refused_machine_drop_restores_the_world_byte_for_byte() {
-    let mover = bonder(ORIGIN, 0);
-    let other = bonder(Hex::new(2, 0), 0);
+    let mover = bonder(ORIGIN, Direction::East);
+    let other = bonder(Hex::new(2, 0), Direction::East);
     let mut w = lone(vec![mover, other], vec![]);
     w.running = false;
     let before = w.sim.clone();
@@ -1129,8 +1154,8 @@ fn a_refused_machine_drop_restores_the_world_byte_for_byte() {
 
 #[test]
 fn a_drag_from_an_empty_cell_moves_nothing() {
-    let bonder = bonder(ORIGIN, 0);
-    let arm = Arm::new(ArmLength::One, Hex::new(4, 0), 0, vec![]);
+    let bonder = bonder(ORIGIN, Direction::East);
+    let arm = Arm::new(ArmLength::One, Hex::new(4, 0), Direction::East, vec![]);
     let mut w = lone(vec![bonder], vec![arm.clone()]);
     drag(&mut w, Hex::new(0, 3), Hex::new(-4, 4));
     assert_eq!(w.sim.glyphs, vec![Some(bonder)]);
@@ -1140,7 +1165,7 @@ fn a_drag_from_an_empty_cell_moves_nothing() {
 
 #[test]
 fn an_arm_is_grabbed_by_its_hand_cell_and_that_cell_lands_under_the_cursor() {
-    let arm = Arm::new(ArmLength::One, Hex::new(2, -1), 3, vec![]);
+    let arm = Arm::new(ArmLength::One, Hex::new(2, -1), Direction::West, vec![]);
     let mut w = lone(vec![], vec![arm.clone()]);
     let to = Hex::new(0, 5);
     drag(&mut w, arm.hand(), to);
@@ -1150,7 +1175,7 @@ fn an_arm_is_grabbed_by_its_hand_cell_and_that_cell_lands_under_the_cursor() {
 
 #[test]
 fn turning_while_held_keeps_the_grabbed_slot_under_the_cursor() {
-    let bonder = bonder(Hex::new(3, -2), 4);
+    let bonder = bonder(Hex::new(3, -2), Direction::NorthWest);
     let mut w = lone(vec![bonder], vec![]);
     let slot = bonder.slots().nth(1).unwrap();
     let mut gesture = w.press(px(slot), px(slot));
@@ -1161,20 +1186,20 @@ fn turning_while_held_keeps_the_grabbed_slot_under_the_cursor() {
     let to = Hex::new(-1, -1);
     w.edit().release(Some(to));
     let moved = w.sim.glyphs[0].unwrap();
-    assert_eq!(moved.dir, 3);
+    assert_eq!(moved.dir, Direction::West);
     assert_eq!(moved.slots().nth(1), Some(to));
 }
 
 #[test]
 fn a_frame_sampled_mid_sweep_draws_a_placed_sprite_strictly_between_rest_angles() {
-    let mut w = lone(vec![bonder(ORIGIN, 0)], vec![]);
+    let mut w = lone(vec![bonder(ORIGIN, Direction::East)], vec![]);
     w.running = false;
     w.since = w.period;
     w.focus = picked(&[Id::Glyph(0)]);
-    let start = facing(0);
-    let end = facing(1);
+    let start = facing(Direction::East);
+    let end = facing(Direction::SouthEast);
     w.edit().key(KeyCode::KeyD, false);
-    assert_eq!(w.sim.glyphs[0].unwrap().dir, 1);
+    assert_eq!(w.sim.glyphs[0].unwrap().dir, Direction::SouthEast);
     assert_eq!(w.turn_phase(), 0.0);
     let dt = w.period * TURN_MOTION * 0.3;
     w.edit().advance(dt);
@@ -1187,7 +1212,7 @@ fn a_frame_sampled_mid_sweep_draws_a_placed_sprite_strictly_between_rest_angles(
 
 #[test]
 fn a_held_machine_turn_changes_its_state_before_its_sprite_finishes_sweeping() {
-    let mut w = lone(vec![bonder(ORIGIN, 0)], vec![]);
+    let mut w = lone(vec![bonder(ORIGIN, Direction::East)], vec![]);
     w.running = false;
     w.since = w.period * 0.4;
     let mut gesture = w.press(px(ORIGIN), px(ORIGIN));
@@ -1200,10 +1225,10 @@ fn a_held_machine_turn_changes_its_state_before_its_sprite_finishes_sweeping() {
     let Some(Focus::Hold { set, .. }) = &w.focus else {
         panic!("the machine is not held")
     };
-    assert_eq!(set.glyphs[0].unwrap().dir, 1);
+    assert_eq!(set.glyphs[0].unwrap().dir, Direction::SouthEast);
     assert_eq!(w.turn_phase(), 0.0);
-    let start = facing(0);
-    let end = facing(1);
+    let start = facing(Direction::East);
+    let end = facing(Direction::SouthEast);
     let dt = w.period * TURN_MOTION * 0.3;
     w.edit().advance(dt);
     let angle = w.view().facing_poses(TurnTarget::Held, pointer)[0].angle;
@@ -1223,7 +1248,7 @@ fn a_machine_turn_follows_the_twist_not_the_arm_swing() {
             .map(|i| TWIST.at(i as f32 / 100.0))
             .any(|e| e > 1.0)
     );
-    let mut w = lone(vec![bonder(ORIGIN, 0)], vec![]);
+    let mut w = lone(vec![bonder(ORIGIN, Direction::East)], vec![]);
     w.running = false;
     w.since = w.period;
     w.focus = picked(&[Id::Glyph(0)]);
@@ -1238,15 +1263,15 @@ fn a_machine_turn_follows_the_twist_not_the_arm_swing() {
 
 #[test]
 fn six_turn_presses_land_the_sprite_exactly_on_its_start_angle() {
-    let mut w = lone(vec![bonder(ORIGIN, 0)], vec![]);
+    let mut w = lone(vec![bonder(ORIGIN, Direction::East)], vec![]);
     w.running = false;
     w.since = w.period;
     w.focus = picked(&[Id::Glyph(0)]);
-    let start = facing(0);
+    let start = facing(Direction::East);
     for _ in 0..6 {
         w.edit().key(KeyCode::KeyD, false);
     }
-    assert_eq!(w.sim.glyphs[0].unwrap().dir, 0);
+    assert_eq!(w.sim.glyphs[0].unwrap().dir, Direction::East);
     let dt = w.period * TURN_MOTION;
     w.edit().advance(dt);
     assert!(w.turn.is_none());
@@ -1259,16 +1284,19 @@ fn six_turn_presses_land_the_sprite_exactly_on_its_start_angle() {
 
 #[test]
 fn an_editor_turn_during_an_arm_sweep_finishes_at_the_new_simulation_facing() {
-    let mut w = lone(vec![], vec![Arm::new(ArmLength::One, ORIGIN, 0, vec![])]);
+    let mut w = lone(
+        vec![],
+        vec![Arm::new(ArmLength::One, ORIGIN, Direction::East, vec![])],
+    );
     w.running = false;
     w.sim.arms[0].pivot = DIRS[0];
-    w.sim.arms[0].dir = 1;
+    w.sim.arms[0].dir = Direction::SouthEast;
     w.since = w.period * 0.3;
     w.focus = picked(&[Id::Arm(0)]);
     w.edit().key(KeyCode::KeyD, false);
-    assert_eq!(w.sim.arms[0].dir, 2);
+    assert_eq!(w.sim.arms[0].dir, Direction::SouthWest);
     let turn = w.turn.as_ref().unwrap();
-    assert!((turn.from[0].angle + turn.angle - facing(2)).abs() < 1e-5);
+    assert!((turn.from[0].angle + turn.angle - facing(Direction::SouthWest)).abs() < 1e-5);
     assert_eq!(turn.poses(1.0, px(DIRS[0]))[0].at, px(DIRS[0]));
     let dt = w.period * TURN_MOTION;
     w.edit().advance(dt);
@@ -1276,13 +1304,13 @@ fn an_editor_turn_during_an_arm_sweep_finishes_at_the_new_simulation_facing() {
         .view()
         .facing_poses(TurnTarget::Board(Id::Arm(0)), px(DIRS[0]))[0]
         .angle;
-    assert_eq!(angle, facing(2));
+    assert_eq!(angle, facing(Direction::SouthWest));
 }
 
 #[test]
 fn an_anchor_under_the_cursor_wins_over_a_body_cell() {
-    let bonder = bonder(Hex::new(1, 0), 0);
-    let arm = Arm::new(ArmLength::One, ORIGIN, 0, vec![]);
+    let bonder = bonder(Hex::new(1, 0), Direction::East);
+    let arm = Arm::new(ArmLength::One, ORIGIN, Direction::East, vec![]);
     assert_eq!(arm.hand(), bonder.at);
     assert_eq!(
         hit(&lone(vec![bonder], vec![arm.clone()]), px(bonder.at)),
@@ -1296,8 +1324,8 @@ fn an_anchor_under_the_cursor_wins_over_a_body_cell() {
 
 #[test]
 fn overlapping_arm_hands_pick_by_position_in_every_storage_order() {
-    let left = Arm::new(ArmLength::One, DIRS[3], 0, vec![]);
-    let right = Arm::new(ArmLength::One, DIRS[0], 3, vec![]);
+    let left = Arm::new(ArmLength::One, DIRS[3], Direction::East, vec![]);
+    let right = Arm::new(ArmLength::One, DIRS[0], Direction::West, vec![]);
     assert_eq!(left.hand(), ORIGIN);
     assert_eq!(right.hand(), ORIGIN);
     for arms in [vec![left.clone(), right.clone()], vec![right, left]] {
@@ -1315,8 +1343,8 @@ fn atom_over_machine(reverse_atoms: bool, reverse_glyphs: bool) -> World {
         kind: AtomKind::Amber,
         pos: Hex::new(8, 8),
     });
-    let near_glyph = Some(bonder(ORIGIN, 0));
-    let far_glyph = Some(bonder(Hex::new(-8, -8), 0));
+    let near_glyph = Some(bonder(ORIGIN, Direction::East));
+    let far_glyph = Some(bonder(Hex::new(-8, -8), Direction::East));
     let mut sim = Sim::empty();
     sim.atoms = if reverse_atoms {
         vec![far_atom, near_atom]
@@ -1416,7 +1444,7 @@ fn a_lone_atom_or_machine_owns_its_whole_cell() {
     }));
     assert_eq!(hit(&World::new(atom), point), Some(Id::Atom(0)));
     assert_eq!(
-        hit(&lone(vec![bonder(ORIGIN, 0)], vec![]), point),
+        hit(&lone(vec![bonder(ORIGIN, Direction::East)], vec![]), point),
         Some(Id::Glyph(0))
     );
 }
@@ -1424,8 +1452,8 @@ fn a_lone_atom_or_machine_owns_its_whole_cell() {
 #[test]
 fn a_moving_atoms_drawn_body_wins_over_the_machine_beneath_it() {
     let mut prev = Sim::empty();
-    prev.glyphs.push(Some(bonder(ORIGIN, 0)));
-    let mut arm = Arm::new(ArmLength::One, DIRS[3], 0, vec![]);
+    prev.glyphs.push(Some(bonder(ORIGIN, Direction::East)));
+    let mut arm = Arm::new(ArmLength::One, DIRS[3], Direction::East, vec![]);
     arm.holding = true;
     prev.arms.push(arm);
     prev.atoms.push(Some(Atom {
@@ -1510,7 +1538,7 @@ fn changing_the_preview_cancels_a_pending_atom_press() {
 
 #[test]
 fn a_click_on_a_body_cell_focuses_the_machine_without_moving_it() {
-    let bonder = bonder(Hex::new(2, 2), 1);
+    let bonder = bonder(Hex::new(2, 2), Direction::SouthEast);
     let mut w = lone(vec![bonder], vec![]);
     let slot = bonder.slots().nth(1).unwrap();
     let mut gesture = w.press(px(slot), px(slot));
@@ -1521,17 +1549,17 @@ fn a_click_on_a_body_cell_focuses_the_machine_without_moving_it() {
 }
 
 fn cluster() -> World {
-    let source = Glyph::new(GlyphKind::Source, Hex::new(2, 3), 0);
+    let source = Glyph::new(GlyphKind::Source, Hex::new(2, 3), Direction::East);
     let mut w = lone(
-        vec![bonder(ORIGIN, 0), source],
+        vec![bonder(ORIGIN, Direction::East), source],
         vec![
             Arm::new(
                 ArmLength::One,
                 Hex::new(3, 0),
-                3,
+                Direction::West,
                 vec![Instr::Grab, Instr::Rot(Spin::Cw)],
             ),
-            Arm::new(ArmLength::One, Hex::new(-3, 0), 0, vec![]),
+            Arm::new(ArmLength::One, Hex::new(-3, 0), Direction::East, vec![]),
         ],
     );
     stock_consumables(&mut w);
@@ -1608,7 +1636,7 @@ fn a_press_on_an_unselected_arm_focuses_it_alone_and_a_press_on_the_ground_start
     assert!(!matches!(w.focus, Some(Focus::Hold { .. })));
 }
 
-fn offsets(w: &World, ids: &[Id]) -> Vec<(Hex, usize)> {
+fn offsets(w: &World, ids: &[Id]) -> Vec<(Hex, Direction)> {
     ids.iter()
         .map(|id| (w.view().anchor(*id), w.view().dir(*id)))
         .collect()
@@ -1628,7 +1656,7 @@ fn a_rotated_array_keeps_every_pairwise_offset_up_to_rotation_and_advances_every
     w.edit().release(Some(to));
     let after = offsets(&w, &INSIDE);
     for (i, (at_i, dir_i)) in before.iter().enumerate() {
-        assert_eq!(after[i].1, (dir_i + 2) % 6);
+        assert_eq!(after[i].1, dir_i.rotated(2));
         assert_eq!(after[i].0, to.add(at_i.sub(grab).turned(2)));
         for (j, (at_j, _)) in before.iter().enumerate() {
             assert_eq!(after[j].0.sub(after[i].0), at_j.sub(*at_i).turned(2));
@@ -1640,16 +1668,19 @@ fn a_rotated_array_keeps_every_pairwise_offset_up_to_rotation_and_advances_every
 #[test]
 fn one_move_driven_blueprint_pasted_at_all_six_turns_reaches_rotated_cells_tick_for_tick() {
     let tape = vec![
-        Instr::Move(0),
-        Instr::Move(1),
-        Instr::Move(1),
-        Instr::Move(5),
-        Instr::Move(4),
+        Instr::Move(Direction::East),
+        Instr::Move(Direction::SouthEast),
+        Instr::Move(Direction::SouthEast),
+        Instr::Move(Direction::NorthEast),
+        Instr::Move(Direction::NorthWest),
     ];
     let mut blueprint = Sim::empty();
-    blueprint
-        .arms
-        .push(Arm::new(ArmLength::One, ORIGIN, 0, tape.clone()));
+    blueprint.arms.push(Arm::new(
+        ArmLength::One,
+        ORIGIN,
+        Direction::East,
+        tape.clone(),
+    ));
     let placements = [
         Hex::new(-30, 0),
         Hex::new(-18, 0),
@@ -1684,14 +1715,19 @@ fn one_move_driven_blueprint_pasted_at_all_six_turns_reaches_rotated_cells_tick_
 
 #[test]
 fn turning_a_placed_arm_turns_its_future_moves_without_rewriting_its_tape() {
-    let tape = vec![Instr::Move(0)];
+    let tape = vec![Instr::Move(Direction::East)];
     let mut w = lone(
         vec![],
-        vec![Arm::new(ArmLength::One, ORIGIN, 0, tape.clone())],
+        vec![Arm::new(
+            ArmLength::One,
+            ORIGIN,
+            Direction::East,
+            tape.clone(),
+        )],
     );
     w.pick(vec![Id::Arm(0)]);
     w.edit().key(KeyCode::KeyD, false);
-    assert_eq!(w.sim.arms[0].dir, 1);
+    assert_eq!(w.sim.arms[0].dir, Direction::SouthEast);
     assert_eq!(w.sim.arms[0].tape, tape);
     w.edit().step();
     assert_eq!(w.sim.arms[0].pivot, DIRS[1]);
@@ -1750,7 +1786,10 @@ fn cut_removes_the_selection_and_paste_reproduces_it_under_the_cursor() {
 }
 
 fn armed(tape: Vec<Instr>) -> World {
-    let mut w = lone(vec![], vec![Arm::new(ArmLength::One, ORIGIN, 0, tape)]);
+    let mut w = lone(
+        vec![],
+        vec![Arm::new(ArmLength::One, ORIGIN, Direction::East, tape)],
+    );
     stock_consumables(&mut w);
     w.sim.spawn(Atom {
         kind: AtomKind::Base,
@@ -1791,7 +1830,7 @@ fn f_and_d_on_a_clicked_fresh_arm_write_grab_and_rotate_that_run_on_the_steps_an
     assert!(w.shown().arms[0].holding);
     assert_eq!(w.shown().atoms[0].unwrap().pos, DIRS[0]);
     w.edit().key(KeyCode::KeyG, false);
-    assert_eq!(w.shown().arms[0].dir, 1);
+    assert_eq!(w.shown().arms[0].dir, Direction::SouthEast);
     assert_eq!(w.shown().atoms[0].unwrap().pos, DIRS[1]);
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 2 }));
 }
@@ -1799,9 +1838,11 @@ fn f_and_d_on_a_clicked_fresh_arm_write_grab_and_rotate_that_run_on_the_steps_an
 #[test]
 fn z_deletes_the_focused_machine() {
     let mut w = armed(vec![]);
-    w.sim
-        .glyphs
-        .push(Some(Glyph::new(GlyphKind::Bonder, Hex::new(3, 3), 0)));
+    w.sim.glyphs.push(Some(Glyph::new(
+        GlyphKind::Bonder,
+        Hex::new(3, 3),
+        Direction::East,
+    )));
     w.pick(vec![Id::Glyph(0)]);
     w.edit().key(KeyCode::KeyZ, false);
     assert_eq!(w.sim.glyphs, vec![None]);
@@ -1823,7 +1864,7 @@ fn the_shifted_keys_write_the_six_moves_to_a_focused_tape() {
         w.sim.arms[0].tape,
         [Instr::Wait]
             .into_iter()
-            .chain((0..6).map(Instr::Move))
+            .chain(Direction::ALL.into_iter().map(Instr::Move))
             .collect::<Vec<_>>()
     );
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 7 }));
@@ -1839,7 +1880,7 @@ fn the_six_move_keys_ring_the_arm_clockwise_from_where_it_points() {
     let moves: Vec<(KeyCode, usize)> = KEYS
         .iter()
         .filter_map(|k| match k.instr {
-            Instr::Move(d) => Some((k.code, d)),
+            Instr::Move(d) => Some((k.code, d as usize)),
             _ => None,
         })
         .collect();
@@ -1853,7 +1894,7 @@ fn the_six_move_keys_ring_the_arm_clockwise_from_where_it_points() {
 
 #[test]
 fn shift_w_walks_a_turned_arm_the_way_it_points_and_shift_x_back() {
-    for turn in 0..6 {
+    for turn in Direction::ALL {
         let arm = Arm::new(ArmLength::One, Hex::new(2, -1), turn, Vec::new());
         let ahead = arm.hand().sub(arm.pivot);
         let walk = |code| {
@@ -1871,8 +1912,8 @@ fn mid_move_the_base_hand_and_held_atom_slide_together() {
     let mut arm = Arm::new(
         ArmLength::One,
         Hex::new(0, 0),
-        0,
-        vec![Instr::Move(4), Instr::Wait],
+        Direction::East,
+        vec![Instr::Move(Direction::NorthWest), Instr::Wait],
     );
     arm.holding = true;
     prev.atoms.push(Some(Atom {
@@ -1916,7 +1957,7 @@ fn tape_focus_keys_insert_at_the_cursor_and_leave_the_arm_alone() {
     );
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 5 }));
     assert!(!w.sim.arms[0].holding);
-    assert_eq!(w.sim.arms[0].dir, 0);
+    assert_eq!(w.sim.arms[0].dir, Direction::East);
     assert_eq!(w.sim.atoms[0].unwrap().pos, DIRS[0]);
 }
 
@@ -1931,38 +1972,40 @@ fn q_and_e_write_pivots_to_a_focused_tape_and_turn_nothing_else() {
         vec![Instr::Wait, Instr::Pivot(Spin::Ccw), Instr::Pivot(Spin::Cw)]
     );
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 3 }));
-    w.sim
-        .glyphs
-        .push(Some(Glyph::new(GlyphKind::Bonder, Hex::new(3, 3), 2)));
+    w.sim.glyphs.push(Some(Glyph::new(
+        GlyphKind::Bonder,
+        Hex::new(3, 3),
+        Direction::SouthWest,
+    )));
     w.pick(vec![Id::Glyph(0)]);
     w.edit().key(KeyCode::KeyQ, false);
     w.edit().key(KeyCode::KeyE, false);
-    assert_eq!(w.sim.glyphs[0].unwrap().dir, 2);
+    assert_eq!(w.sim.glyphs[0].unwrap().dir, Direction::SouthWest);
     w.edit()
         .lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
     w.edit().key(KeyCode::KeyQ, false);
     w.edit().key(KeyCode::KeyE, false);
-    assert_eq!(held_dir(&w), 0);
+    assert_eq!(held_dir(&w), Direction::East);
 }
 
 #[test]
 fn glyph_focus_and_a_held_item_turn_with_a_and_d() {
-    let bonder = Glyph::new(GlyphKind::Bonder, ORIGIN, 0);
+    let bonder = Glyph::new(GlyphKind::Bonder, ORIGIN, Direction::East);
     let mut w = lone(vec![bonder], vec![]);
     w.pick(vec![Id::Glyph(0)]);
     w.edit().key(KeyCode::KeyA, false);
-    assert_eq!(w.sim.glyphs[0].unwrap().dir, 5);
+    assert_eq!(w.sim.glyphs[0].unwrap().dir, Direction::NorthEast);
     w.edit().key(KeyCode::KeyD, false);
     w.edit().key(KeyCode::KeyD, false);
-    assert_eq!(w.sim.glyphs[0].unwrap().dir, 1);
+    assert_eq!(w.sim.glyphs[0].unwrap().dir, Direction::SouthEast);
     assert_eq!(w.prev, w.sim);
     w.edit()
         .lift(fresh(Item::Machine(Machine::Arm(ArmLength::One))));
     w.edit().key(KeyCode::KeyD, false);
-    assert_eq!(held_dir(&w), 1);
+    assert_eq!(held_dir(&w), Direction::SouthEast);
     w.edit().key(KeyCode::KeyA, false);
     w.edit().key(KeyCode::KeyA, false);
-    assert_eq!(held_dir(&w), 5);
+    assert_eq!(held_dir(&w), Direction::NorthEast);
 }
 
 #[test]
@@ -1993,7 +2036,12 @@ fn a_copied_arm_keeps_its_counter_but_not_transient_running_state() {
     assert!(w.edit().paste_text(&text));
     w.press(px(Hex::new(6, 6)), px(Hex::new(6, 6)));
     let pasted = &w.sim.arms[2];
-    let mut expected = Arm::new(ArmLength::One, Hex::new(6, 6), 0, pasted.tape.clone());
+    let mut expected = Arm::new(
+        ArmLength::One,
+        Hex::new(6, 6),
+        Direction::East,
+        pasted.tape.clone(),
+    );
     expected.pc = 1;
     assert_eq!(*pasted, expected);
 }
@@ -2023,7 +2071,7 @@ fn a_palette_placement_lands_its_anchor_on_the_cursor_cell() {
 #[test]
 fn a_click_on_a_bare_atom_picks_it_and_z_deletes_it_severing_its_bonds_returning_nothing_where_a_glyph_returns_itself()
  {
-    let mut w = lone(vec![bonder(Hex::new(4, 4), 0)], vec![]);
+    let mut w = lone(vec![bonder(Hex::new(4, 4), Direction::East)], vec![]);
     w.running = false;
     let [left, mid, right] = chain(&mut w);
     let stock = w.sim.inventory;
@@ -2106,7 +2154,7 @@ fn taken(back: &Back, cell: Hex) {
 #[test]
 fn a_drag_from_an_atom_takes_its_whole_compound_off_the_grid_and_a_drag_from_the_picked_glyph_under_it_takes_the_glyph()
  {
-    let mut w = lone(vec![bonder(ORIGIN, 0)], vec![]);
+    let mut w = lone(vec![bonder(ORIGIN, Direction::East)], vec![]);
     w.running = false;
     pair(&mut w, ORIGIN, BondKind::Single);
     let loose = w.sim.spawn(Atom {
@@ -2129,7 +2177,7 @@ fn a_drag_from_an_atom_takes_its_whole_compound_off_the_grid_and_a_drag_from_the
     assert_eq!(atoms(&w), vec![Hex::new(3, 3)]);
     assert_eq!(w.sim.atom_at(Hex::new(3, 3)), Some(loose));
     assert!(w.sim.bonds.is_empty());
-    assert_eq!(w.sim.glyphs[0], Some(bonder(ORIGIN, 0)));
+    assert_eq!(w.sim.glyphs[0], Some(bonder(ORIGIN, Direction::East)));
     assert_eq!(w.prev, w.sim);
     assert_eq!(w.down, None);
     w.edit().release(None);
@@ -2198,7 +2246,12 @@ fn a_drop_on_an_atom_or_a_base_pops_back_and_so_does_a_release_over_the_panels()
     for (blocked, squatter) in squats {
         let mut w = lone(
             vec![],
-            vec![Arm::new(ArmLength::One, Hex::new(5, 0), 0, vec![])],
+            vec![Arm::new(
+                ArmLength::One,
+                Hex::new(5, 0),
+                Direction::East,
+                vec![],
+            )],
         );
         w.running = false;
         pair(&mut w, ORIGIN, BondKind::Double);
@@ -2229,10 +2282,10 @@ fn carried_as_one(w: &World, pointer: Vec2) -> f32 {
     assert_eq!(drawn.len(), set.ids().count());
     assert!(set.ids().all(|id| drawn.iter().any(|pose| pose.id == id)));
     let rest = |id: Id| match id {
-        Id::Portal(i) => (set.portals[i].as_ref().unwrap().at, 0),
+        Id::Portal(i) => (set.portals[i].as_ref().unwrap().at, Direction::East),
         Id::Arm(i) => (set.arms[i].pivot, set.arms[i].dir),
         Id::Glyph(i) => (set.glyphs[i].unwrap().at, set.glyphs[i].unwrap().dir),
-        Id::Atom(i) => (set.atoms[i].unwrap().pos, 0),
+        Id::Atom(i) => (set.atoms[i].unwrap().pos, Direction::East),
     };
     let facing = |pose: &Pose| {
         Vec2::from_angle(facing(rest(pose.id).1)).angle_to(Vec2::from_angle(pose.angle))
@@ -2262,7 +2315,7 @@ fn carried_as_one(w: &World, pointer: Vec2) -> f32 {
 
 #[test]
 fn building_cues_follow_successful_edits_not_selection_or_refusal() {
-    let mut w = lone(vec![bonder(ORIGIN, 0)], Vec::new());
+    let mut w = lone(vec![bonder(ORIGIN, Direction::East)], Vec::new());
     w.running = false;
     w.pick(vec![Id::Glyph(0)]);
     assert!(w.actions.is_empty());
@@ -2274,7 +2327,7 @@ fn building_cues_follow_successful_edits_not_selection_or_refusal() {
     assert_eq!(w.actions.len(), 1);
     w.actions.clear();
     let mut set = Sim::empty();
-    set.glyphs.push(Some(bonder(ORIGIN, 0)));
+    set.glyphs.push(Some(bonder(ORIGIN, Direction::East)));
     w.edit().lift(set);
     assert_eq!(w.actions.len(), 1);
     w.actions.clear();
@@ -2282,7 +2335,12 @@ fn building_cues_follow_successful_edits_not_selection_or_refusal() {
     assert!(w.actions.is_empty());
     let mut w = lone(
         Vec::new(),
-        vec![Arm::new(ArmLength::One, ORIGIN, 0, Vec::new())],
+        vec![Arm::new(
+            ArmLength::One,
+            ORIGIN,
+            Direction::East,
+            Vec::new(),
+        )],
     );
     w.sim.fill_inventory();
     w.edit().focus_tape(0);
@@ -2299,8 +2357,13 @@ fn building_cues_follow_successful_edits_not_selection_or_refusal() {
 #[test]
 fn a_pick_of_machines_and_atoms_lifts_carries_turns_and_lands_as_one_from_either_kind() {
     for grab in [ORIGIN, Hex::new(1, 1)] {
-        let arm = Arm::new(ArmLength::One, Hex::new(-2, 2), 1, vec![Instr::Grab]);
-        let mut w = lone(vec![bonder(ORIGIN, 0)], vec![arm.clone()]);
+        let arm = Arm::new(
+            ArmLength::One,
+            Hex::new(-2, 2),
+            Direction::SouthEast,
+            vec![Instr::Grab],
+        );
+        let mut w = lone(vec![bonder(ORIGIN, Direction::East)], vec![arm.clone()]);
         w.running = false;
         let [a, b] = pair(&mut w, Hex::new(1, 1), BondKind::Single);
         let loose = w.sim.spawn(Atom {
@@ -2350,10 +2413,13 @@ fn a_pick_of_machines_and_atoms_lifts_carries_turns_and_lands_as_one_from_either
         let to = Hex::new(-5, 5);
         w.edit().release(Some(to));
         let moved = |cell: Hex| to.add(cell.sub(grab).turned(1));
-        assert_eq!(w.sim.glyphs, [Some(bonder(moved(ORIGIN), 1))]);
+        assert_eq!(
+            w.sim.glyphs,
+            [Some(bonder(moved(ORIGIN), Direction::SouthEast))]
+        );
         assert_eq!(
             (w.sim.arms[0].pivot, w.sim.arms[0].dir, &w.sim.arms[0].tape),
-            (moved(arm.pivot), 2, &arm.tape)
+            (moved(arm.pivot), Direction::SouthWest, &arm.tape)
         );
         assert_eq!(w.sim.atoms[a].unwrap().pos, moved(Hex::new(1, 1)));
         assert_eq!(w.sim.atoms[b].unwrap().pos, moved(Hex::new(2, 1)));
@@ -2411,7 +2477,7 @@ fn a_clicked_portal_blueprint_carries_its_arm_and_atom_as_one_and_lands_picked_w
 #[test]
 fn z_on_a_held_pick_deletes_the_pick_as_z_on_the_board_does() {
     let world = || {
-        let mut w = lone(vec![bonder(ORIGIN, 0)], vec![]);
+        let mut w = lone(vec![bonder(ORIGIN, Direction::East)], vec![]);
         w.running = false;
         let [a, _] = pair(&mut w, Hex::new(3, 3), BondKind::Double);
         w.pick(vec![Id::Glyph(0), Id::Atom(a)]);
@@ -2441,8 +2507,8 @@ fn z_on_a_held_pick_deletes_the_pick_as_z_on_the_board_does() {
 #[test]
 fn a_glyph_dragged_onto_another_glyphs_cell_pops_back_picked_and_slid_one_cell_over_its_own_place_lands()
  {
-    let mover = bonder(ORIGIN, 0);
-    let other = bonder(Hex::new(3, 0), 0);
+    let mover = bonder(ORIGIN, Direction::East);
+    let other = bonder(Hex::new(3, 0), Direction::East);
     let mut w = lone(vec![mover, other], vec![]);
     w.running = false;
     drag(&mut w, ORIGIN, Hex::new(2, 0));
@@ -2451,15 +2517,15 @@ fn a_glyph_dragged_onto_another_glyphs_cell_pops_back_picked_and_slid_one_cell_o
     drag(&mut w, ORIGIN, Hex::new(1, 0));
     assert_eq!(
         w.sim.glyphs,
-        vec![Some(bonder(Hex::new(1, 0), 0)), Some(other)]
+        vec![Some(bonder(Hex::new(1, 0), Direction::East)), Some(other)]
     );
 }
 
 #[test]
 fn a_picked_glyph_turned_onto_another_glyphs_cell_keeps_its_turn_and_turned_onto_free_cells_turns()
 {
-    let mover = bonder(ORIGIN, 0);
-    let other = bonder(Hex::new(1, -1), 0);
+    let mover = bonder(ORIGIN, Direction::East);
+    let other = bonder(Hex::new(1, -1), Direction::East);
     let mut w = lone(vec![mover, other], vec![]);
     w.running = false;
     w.press(px(ORIGIN), px(ORIGIN));
@@ -2468,18 +2534,21 @@ fn a_picked_glyph_turned_onto_another_glyphs_cell_keeps_its_turn_and_turned_onto
     w.edit().key(KeyCode::KeyD, false);
     assert_eq!(w.sim.glyphs[0], Some(mover));
     w.edit().key(KeyCode::KeyA, false);
-    assert_eq!(w.sim.glyphs[0], Some(bonder(ORIGIN, 5)));
-    w.sim
-        .arms
-        .push(Arm::new(ArmLength::One, Hex::new(3, -1), 3, vec![]));
+    assert_eq!(w.sim.glyphs[0], Some(bonder(ORIGIN, Direction::NorthEast)));
+    w.sim.arms.push(Arm::new(
+        ArmLength::One,
+        Hex::new(3, -1),
+        Direction::West,
+        vec![],
+    ));
     w.pick(vec![Id::Arm(0)]);
     w.edit().key(KeyCode::KeyD, false);
-    assert_eq!(w.sim.arms[0].dir, 4);
+    assert_eq!(w.sim.arms[0].dir, Direction::NorthWest);
 }
 
 #[test]
 fn a_palette_glyph_or_a_paste_on_another_glyphs_cell_is_refused_unspent_and_beside_it_lands() {
-    let other = bonder(Hex::new(3, 0), 0);
+    let other = bonder(Hex::new(3, 0), Direction::East);
     let item = Item::Machine(Machine::Glyph(GlyphKind::Bonder));
     let mut w = lone(vec![other], vec![]);
     w.running = false;
@@ -2493,7 +2562,7 @@ fn a_palette_glyph_or_a_paste_on_another_glyphs_cell_is_refused_unspent_and_besi
     w.edit().release(Some(Hex::new(1, 0)));
     assert_eq!(
         w.sim.glyphs,
-        vec![Some(other), Some(bonder(Hex::new(1, 0), 0))]
+        vec![Some(other), Some(bonder(Hex::new(1, 0), Direction::East))]
     );
     assert_eq!(w.sim.inventory.count(item), Some(0));
     let text = "bonder 0,0 0";
@@ -2504,13 +2573,16 @@ fn a_palette_glyph_or_a_paste_on_another_glyphs_cell_is_refused_unspent_and_besi
     assert_eq!(w.sim.inventory.count(item), Some(1));
     assert!(w.edit().paste_text(text));
     w.edit().release(Some(Hex::new(5, 0)));
-    assert_eq!(w.sim.glyphs[2], Some(bonder(Hex::new(5, 0), 0)));
+    assert_eq!(
+        w.sim.glyphs[2],
+        Some(bonder(Hex::new(5, 0), Direction::East))
+    );
     assert_eq!(w.sim.inventory.count(item), Some(0));
 }
 
 #[test]
 fn an_arm_whose_hand_reaches_over_a_glyph_lands() {
-    let other = bonder(Hex::new(3, 0), 0);
+    let other = bonder(Hex::new(3, 0), Direction::East);
     let mut w = lone(vec![other], vec![]);
     w.running = false;
     stocked(&mut w, Machine::Arm(ArmLength::One), 1);
@@ -2522,11 +2594,11 @@ fn an_arm_whose_hand_reaches_over_a_glyph_lands() {
 
 #[test]
 fn a_base_dragged_onto_a_glyph_a_base_or_an_atom_pops_back_picked_and_beside_them_lands() {
-    let other = Arm::new(ArmLength::One, Hex::new(0, 2), 3, vec![]);
+    let other = Arm::new(ArmLength::One, Hex::new(0, 2), Direction::West, vec![]);
     let mut w = lone(
-        vec![bonder(ORIGIN, 0)],
+        vec![bonder(ORIGIN, Direction::East)],
         vec![
-            Arm::new(ArmLength::One, Hex::new(3, 0), 0, vec![]),
+            Arm::new(ArmLength::One, Hex::new(3, 0), Direction::East, vec![]),
             other.clone(),
         ],
     );
@@ -2552,10 +2624,10 @@ fn a_base_dragged_onto_a_glyph_a_base_or_an_atom_pops_back_picked_and_beside_the
 
 #[test]
 fn a_glyph_dragged_onto_a_base_pops_back_picked_and_a_palette_arm_on_a_glyph_is_refused_unspent() {
-    let mover = bonder(Hex::new(-3, 0), 0);
+    let mover = bonder(Hex::new(-3, 0), Direction::East);
     let mut w = lone(
         vec![mover],
-        vec![Arm::new(ArmLength::One, ORIGIN, 0, vec![])],
+        vec![Arm::new(ArmLength::One, ORIGIN, Direction::East, vec![])],
     );
     w.running = false;
     drag(&mut w, Hex::new(-3, 0), Hex::new(-1, 0));
@@ -2577,8 +2649,13 @@ fn a_glyph_dragged_onto_a_base_pops_back_picked_and_a_palette_arm_on_a_glyph_is_
 #[test]
 fn the_preview_names_the_glyph_a_held_base_would_stand_on_and_nothing_where_it_lands() {
     let mut w = lone(
-        vec![bonder(ORIGIN, 0)],
-        vec![Arm::new(ArmLength::One, Hex::new(3, 0), 0, vec![])],
+        vec![bonder(ORIGIN, Direction::East)],
+        vec![Arm::new(
+            ArmLength::One,
+            Hex::new(3, 0),
+            Direction::East,
+            vec![],
+        )],
     );
     w.running = false;
     lift_at(&mut w, Hex::new(3, 0));
@@ -2595,7 +2672,11 @@ fn the_preview_names_the_glyph_a_held_base_would_stand_on_and_nothing_where_it_l
 fn no_glyph_fires_on_a_carried_compound_and_a_drop_on_an_output_is_eaten_at_the_end_of_that_tick() {
     let at = Hex::new(2, -2);
     let mut w = lone(
-        vec![Glyph::new(GlyphKind::Output(Tier::One), at, 0)],
+        vec![Glyph::new(
+            GlyphKind::Output(Tier::One),
+            at,
+            Direction::East,
+        )],
         vec![],
     );
     w.running = false;
@@ -2662,7 +2743,11 @@ fn a_scroll_over_an_entry_changes_only_that_cap_and_the_glyph_reads_it() {
     let bonder = Item::from(Machine::Glyph(GlyphKind::Bonder));
     let at = Hex::new(2, -2);
     let mut w = lone(
-        vec![Glyph::new(GlyphKind::Output(Tier::One), at, 0)],
+        vec![Glyph::new(
+            GlyphKind::Output(Tier::One),
+            at,
+            Direction::East,
+        )],
         vec![],
     );
     w.running = false;
@@ -2717,7 +2802,7 @@ fn the_palette_lists_every_machine_but_the_source() {
 
 #[test]
 fn a_marquee_over_one_atom_of_a_compound_copies_the_whole_compound_and_the_machines_beside_it() {
-    let mut w = lone(vec![bonder(Hex::new(4, 4), 0)], vec![]);
+    let mut w = lone(vec![bonder(Hex::new(4, 4), Direction::East)], vec![]);
     let bent = |w: &mut World, q: i32, r: i32| {
         let a = spawn(w, q, r);
         let b = spawn(w, q, r + 1);
@@ -3184,7 +3269,7 @@ fn an_arm_whose_compound_the_pointer_lifts_is_left_closed_on_nothing_and_its_rot
         vec![Arm::new(
             ArmLength::One,
             Hex::new(-1, 0),
-            0,
+            Direction::East,
             vec![Instr::Rot(Spin::Cw)],
         )],
     );
@@ -3199,7 +3284,7 @@ fn an_arm_whose_compound_the_pointer_lifts_is_left_closed_on_nothing_and_its_rot
     let arm = &w.sim.arms[0];
     assert_eq!(
         (arm.stall, arm.dir, arm.holding, arm.pc),
-        (None, 1, true, 1)
+        (None, Direction::SouthEast, true, 1)
     );
     assert_eq!(atoms(&w), vec![to.sub(DIRS[0]), to]);
     assert_eq!(w.sim.atom_at(w.sim.arms[0].hand()), None);
@@ -3209,7 +3294,12 @@ fn an_arm_whose_compound_the_pointer_lifts_is_left_closed_on_nothing_and_its_rot
 fn a_palette_lift_or_a_tape_focus_while_a_compound_is_in_the_hand_leaves_it_there() {
     let mut w = lone(
         vec![],
-        vec![Arm::new(ArmLength::One, Hex::new(5, 5), 0, vec![])],
+        vec![Arm::new(
+            ArmLength::One,
+            Hex::new(5, 5),
+            Direction::East,
+            vec![],
+        )],
     );
     w.running = false;
     pair(&mut w, ORIGIN, BondKind::Single);
@@ -3229,7 +3319,12 @@ fn a_palette_lift_or_a_tape_focus_while_a_compound_is_in_the_hand_leaves_it_ther
 fn an_arm_covered_by_an_atom_gives_its_body_to_the_atom_and_the_rest_of_its_cell_to_the_arm() {
     let mut w = lone(
         vec![],
-        vec![Arm::new(ArmLength::One, Hex::new(-1, 0), 0, vec![])],
+        vec![Arm::new(
+            ArmLength::One,
+            Hex::new(-1, 0),
+            Direction::East,
+            vec![],
+        )],
     );
     w.running = false;
     pair(&mut w, ORIGIN, BondKind::Single);
@@ -3352,7 +3447,7 @@ fn deleting_or_cutting_an_arm_returns_the_arm_and_every_token_on_its_tape() {
     let tape = vec![
         Instr::Grab,
         Instr::Rot(Spin::Cw),
-        Instr::Move(0),
+        Instr::Move(Direction::East),
         Instr::Grab,
     ];
     let counts = |w: &World| {
@@ -3360,7 +3455,7 @@ fn deleting_or_cutting_an_arm_returns_the_arm_and_every_token_on_its_tape() {
             count(w, Machine::Arm(ArmLength::One)),
             count(w, Item::Token(Instr::Grab)),
             count(w, Item::Token(Instr::Rot(Spin::Cw))),
-            count(w, Item::Token(Instr::Move(0))),
+            count(w, Item::Token(Instr::Move(Direction::East))),
             count(w, Item::Token(Instr::Wait)),
         )
     };
@@ -3448,10 +3543,14 @@ fn a_paste_pays_its_whole_bill_and_a_short_one_is_refused_whole_naming_the_short
     w.edit().key(KeyCode::KeyZ, false);
     assert_eq!(counts(&w), (1, 1, 1, 2));
     assert_eq!(w.sim.arms.len(), 1);
-    assert_eq!(w.sim.glyphs[0], Some(bonder(ORIGIN, 0)));
+    assert_eq!(w.sim.glyphs[0], Some(bonder(ORIGIN, Direction::East)));
     assert_eq!(
         w.sim.glyphs[1],
-        Some(Glyph::new(GlyphKind::SecondBond, SECOND_AT, 0))
+        Some(Glyph::new(
+            GlyphKind::SecondBond,
+            SECOND_AT,
+            Direction::East
+        ))
     );
     assert_eq!(&w.sim.glyphs[2..], &[None, None]);
 }
@@ -3488,12 +3587,12 @@ fn a_compound_paste_pays_for_its_atoms_and_double_bonds_or_changes_nothing() {
 #[test]
 fn one_notation_copies_and_pastes_two_machines_a_mid_program_tape_and_a_compound() {
     let mut source = lone(
-        vec![bonder(Hex::new(-3, 2), 4)],
+        vec![bonder(Hex::new(-3, 2), Direction::NorthWest)],
         vec![Arm::new(
             ArmLength::One,
             Hex::new(2, -1),
-            1,
-            vec![Instr::Grab, Instr::Move(4), Instr::Drop],
+            Direction::SouthEast,
+            vec![Instr::Grab, Instr::Move(Direction::NorthWest), Instr::Drop],
         )],
     );
     source.sim.arms[0].pc = 1;
@@ -3525,7 +3624,7 @@ fn one_notation_copies_and_pastes_two_machines_a_mid_program_tape_and_a_compound
     target.edit().place(Some(at));
     assert_eq!(target.sim.arms[0].pc, 1);
     assert_eq!(target.sim.arms[0].tape, source.sim.arms[0].tape);
-    assert_eq!(target.sim.arms[0].dir, (fragment.arms[0].dir + 1) % 6);
+    assert_eq!(target.sim.arms[0].dir, fragment.arms[0].dir.rotated(1));
     assert_eq!(
         target.sim.arms[0].pivot,
         at.add(fragment.arms[0].pivot.rotate(ORIGIN, Spin::Cw))
@@ -3535,7 +3634,7 @@ fn one_notation_copies_and_pastes_two_machines_a_mid_program_tape_and_a_compound
 
 #[test]
 fn one_malformed_machine_line_refuses_the_whole_paste_byte_equal() {
-    let mut w = lone(vec![bonder(Hex::new(2, 2), 0)], vec![]);
+    let mut w = lone(vec![bonder(Hex::new(2, 2), Direction::East)], vec![]);
     stocked(&mut w, Machine::Arm(ArmLength::One), 1);
     stocked(&mut w, Item::Token(Instr::Grab), 1);
     stocked(&mut w, Item::Atom(AtomKind::Base), 1);
@@ -3576,8 +3675,18 @@ fn a_fragment_that_cannot_be_written_is_not_cut() {
     let mut w = lone(
         vec![],
         vec![
-            Arm::new(ArmLength::One, Hex::new(i32::MIN, 0), 0, vec![]),
-            Arm::new(ArmLength::One, Hex::new(i32::MAX, 0), 3, vec![]),
+            Arm::new(
+                ArmLength::One,
+                Hex::new(i32::MIN, 0),
+                Direction::East,
+                vec![],
+            ),
+            Arm::new(
+                ArmLength::One,
+                Hex::new(i32::MAX, 0),
+                Direction::West,
+                vec![],
+            ),
         ],
     );
     let ids = [Id::Arm(0), Id::Arm(1)];
@@ -3633,7 +3742,10 @@ fn a_compound_paste_is_refused_on_an_atom_and_beyond_ghost_zero() {
     assert_eq!(occupied.sim, before);
     assert_eq!(occupied.refused, None);
 
-    let mut on_base = lone(vec![], vec![Arm::new(ArmLength::One, at, 0, vec![])]);
+    let mut on_base = lone(
+        vec![],
+        vec![Arm::new(ArmLength::One, at, Direction::East, vec![])],
+    );
     stocked(&mut on_base, base, 2);
     let before = on_base.sim.clone();
     assert!(on_base.edit().paste_text(text));

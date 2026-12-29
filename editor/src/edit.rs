@@ -9,6 +9,7 @@ use bevy_input::keyboard::KeyCode;
 use bevy_input::mouse::MouseButton;
 use bevy_math::Vec2;
 use ziral_sim::form::{Form, Fragment, source_upgrade};
+use ziral_sim::sim::Direction;
 use ziral_sim::sim::{
     self, Arm, Glyph, GlyphKind, Hex, Id, Instr, Item, Machine, ORIGIN, Short, Sim, Spin,
 };
@@ -20,9 +21,13 @@ pub fn fresh(item: Item) -> Sim {
     match item {
         Item::Machine(Machine::Portal) => set.portals.push(Some(sim::Portal::new(ORIGIN))),
         Item::Machine(Machine::Arm(length)) => {
-            set.arms.push(Arm::new(length, ORIGIN, 0, Vec::new()))
+            set.arms
+                .push(Arm::new(length, ORIGIN, Direction::East, Vec::new()))
         }
-        Item::Machine(Machine::Glyph(kind)) => set.glyphs.push(Some(Glyph::new(kind, ORIGIN, 0))),
+        Item::Machine(Machine::Glyph(kind)) => {
+            set.glyphs
+                .push(Some(Glyph::new(kind, ORIGIN, Direction::East)))
+        }
         Item::Atom(kind) => {
             set.spawn(sim::Atom { kind, pos: ORIGIN });
         }
@@ -49,10 +54,13 @@ pub fn held_poses(set: &Sim, pointer: Vec2) -> Vec<Pose> {
     let arms = set.arms.iter().enumerate();
     let atoms = set.atoms.iter().enumerate();
     portals
-        .filter_map(|(i, p)| p.as_ref().map(|p| pose(Id::Portal(i), p.at, 0)))
+        .filter_map(|(i, p)| {
+            p.as_ref()
+                .map(|p| pose(Id::Portal(i), p.at, Direction::East))
+        })
         .chain(glyphs.filter_map(|(i, g)| g.map(|g| pose(Id::Glyph(i), g.at, g.dir))))
         .chain(arms.map(|(i, a)| pose(Id::Arm(i), a.pivot, a.dir)))
-        .chain(atoms.filter_map(|(i, a)| a.map(|a| pose(Id::Atom(i), a.pos, 0))))
+        .chain(atoms.filter_map(|(i, a)| a.map(|a| pose(Id::Atom(i), a.pos, Direction::East))))
         .collect()
 }
 
@@ -316,7 +324,7 @@ impl<S: std::ops::Deref<Target = Sim>, V: std::ops::Deref<Target = Viewer>> Edit
         match target {
             TurnTarget::Board(id) => {
                 let (at, dir) = match id {
-                    Id::Portal(i) => (self.sim.portals[i].as_ref().unwrap().at, 0),
+                    Id::Portal(i) => (self.sim.portals[i].as_ref().unwrap().at, Direction::East),
                     Id::Arm(i) => match self.sim.arms.get(i) {
                         Some(arm) => (arm.pivot, arm.dir),
                         None => return Vec::new(),
@@ -390,9 +398,9 @@ impl<S: std::ops::Deref<Target = Sim>, V: std::ops::Deref<Target = Viewer>> Edit
         self.sim.glyphs[i].unwrap()
     }
 
-    pub fn dir(&self, id: Id) -> usize {
+    pub fn dir(&self, id: Id) -> Direction {
         match id {
-            Id::Portal(_) => 0,
+            Id::Portal(_) => Direction::East,
             Id::Arm(i) => self.shown().arms[i].dir,
             Id::Glyph(i) => self.glyph(i).dir,
             Id::Atom(_) => unreachable!("an atom has no direction"),
@@ -739,7 +747,7 @@ impl<S: std::ops::DerefMut<Target = Sim>, V: std::ops::DerefMut<Target = Viewer>
         self.focus = Some(Focus::Tape { arm, cursor });
     }
 
-    fn set_pose(&mut self, id: Id, at: Hex, dir: usize) {
+    fn set_pose(&mut self, id: Id, at: Hex, dir: Direction) {
         match id {
             Id::Portal(i) => self.sim.portals[i].as_mut().unwrap().at = at,
             Id::Arm(i) => {
@@ -1036,7 +1044,7 @@ impl<S: std::ops::DerefMut<Target = Sim>, V: std::ops::DerefMut<Target = Viewer>
                 }
                 let portals = set.portals.iter().flatten();
                 for (id, portal) in kind(|id| matches!(id, Id::Portal(_))).zip(portals) {
-                    self.set_pose(id, at + portal.at, 0);
+                    self.set_pose(id, at + portal.at, Direction::East);
                 }
                 let glyphs = set.glyphs.iter().flatten();
                 for (id, g) in kind(|id| matches!(id, Id::Glyph(_))).zip(glyphs) {
@@ -1044,7 +1052,7 @@ impl<S: std::ops::DerefMut<Target = Sim>, V: std::ops::DerefMut<Target = Viewer>
                 }
                 let atoms = set.atoms.iter().flatten();
                 for (id, atom) in kind(|id| matches!(id, Id::Atom(_))).zip(atoms) {
-                    self.set_pose(id, at + atom.pos, 0);
+                    self.set_pose(id, at + atom.pos, Direction::East);
                 }
                 pick
             }

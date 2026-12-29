@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::fmt;
-use ziral_sim::sim::{ActivationEnergy, AtomKind, DIRS, GlyphKind, Instr, Sim, Stall};
+use ziral_sim::sim::{ActivationEnergy, AtomKind, GlyphKind, Sim, Stall};
 
 #[derive(Deserialize, Serialize)]
 struct Save<'a> {
@@ -77,17 +77,6 @@ pub(crate) fn normalize(sim: &mut Sim) -> Result<(), SaveError> {
 }
 
 fn consistent(sim: &Sim) -> bool {
-    let directions = sim.arms.iter().all(|arm| arm.dir < DIRS.len())
-        && sim
-            .glyphs
-            .iter()
-            .flatten()
-            .all(|glyph| glyph.dir < DIRS.len());
-    let moves = sim
-        .arms
-        .iter()
-        .flat_map(|arm| &arm.tape)
-        .all(|instr| !matches!(instr, Instr::Move(dir) if *dir >= DIRS.len()));
     let energy = sim
         .arms
         .iter()
@@ -111,7 +100,7 @@ fn consistent(sim: &Sim) -> bool {
             && sim.atoms.get(bond.a).is_some_and(Option::is_some)
             && sim.atoms.get(bond.b).is_some_and(Option::is_some)
     });
-    directions && moves && energy && stalls && glyphs && bonds && sim.inventory.valid()
+    energy && stalls && glyphs && bonds && sim.inventory.valid()
 }
 
 #[cfg(test)]

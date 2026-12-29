@@ -1,6 +1,7 @@
 //! Which key writes which tape instruction.
 
 use bevy_input::keyboard::KeyCode;
+use ziral_sim::sim::Direction;
 use ziral_sim::sim::{Instr, Spin};
 
 /// A key and the instruction it writes.
@@ -29,12 +30,12 @@ pub const KEYS: [Key; 13] = [
     Key::new(KeyCode::KeyQ, Instr::Pivot(Spin::Ccw)),
     Key::new(KeyCode::KeyE, Instr::Pivot(Spin::Cw)),
     Key::new(KeyCode::KeyX, Instr::Wait),
-    Key::new(KeyCode::KeyW, Instr::Move(0)),
-    Key::new(KeyCode::KeyE, Instr::Move(1)),
-    Key::new(KeyCode::KeyC, Instr::Move(2)),
-    Key::new(KeyCode::KeyX, Instr::Move(3)),
-    Key::new(KeyCode::KeyZ, Instr::Move(4)),
-    Key::new(KeyCode::KeyQ, Instr::Move(5)),
+    Key::new(KeyCode::KeyW, Instr::Move(Direction::East)),
+    Key::new(KeyCode::KeyE, Instr::Move(Direction::SouthEast)),
+    Key::new(KeyCode::KeyC, Instr::Move(Direction::SouthWest)),
+    Key::new(KeyCode::KeyX, Instr::Move(Direction::West)),
+    Key::new(KeyCode::KeyZ, Instr::Move(Direction::NorthWest)),
+    Key::new(KeyCode::KeyQ, Instr::Move(Direction::NorthEast)),
 ];
 
 /// The instruction `code` writes, given whether shift is held.

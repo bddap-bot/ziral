@@ -2,105 +2,7 @@ use crate::form::{AtomRoute, CRAFT_RECIPE_COUNT, Form, atom_route, recipes};
 use serde::{Deserialize, Serialize};
 use std::ops::{Add, Sub};
 
-/// A cell in axial coordinates: `q` steps right, `r` steps up and to the right.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Hex {
-    pub q: i32,
-    pub r: i32,
-}
-
-/// The steps to a cell's six neighbours, clockwise from the right. A direction is an index into this.
-pub const DIRS: [Hex; 6] = [
-    Hex { q: 1, r: 0 },
-    Hex { q: 1, r: -1 },
-    Hex { q: 0, r: -1 },
-    Hex { q: -1, r: 0 },
-    Hex { q: -1, r: 1 },
-    Hex { q: 0, r: 1 },
-];
-
-pub const ORIGIN: Hex = Hex::new(0, 0);
-
-impl Hex {
-    pub const fn new(q: i32, r: i32) -> Self {
-        Hex { q, r }
-    }
-
-    pub fn checked_add(self, o: Hex) -> Option<Hex> {
-        Some(Hex::new(self.q.checked_add(o.q)?, self.r.checked_add(o.r)?))
-    }
-
-    pub fn scale(self, n: i32) -> Hex {
-        Hex::new(self.q * n, self.r * n)
-    }
-
-    /// Distance in cells from [`ORIGIN`].
-    pub const fn ring(self) -> i32 {
-        let (q, r, s) = (self.q.abs(), self.r.abs(), (self.q + self.r).abs());
-        if q >= r && q >= s {
-            q
-        } else if r >= s {
-            r
-        } else {
-            s
-        }
-    }
-
-    /// A hash of the cell, for varying what looks the same everywhere.
-    pub fn scramble(self) -> u32 {
-        let mut x = (self.q as u32).wrapping_mul(0x9E37_79B1);
-        x ^= x >> 15;
-        x ^= (self.r as u32).wrapping_mul(0x85EB_CA77);
-        x = x.wrapping_mul(0x2C1B_3C6D);
-        x ^ (x >> 12)
-    }
-
-    pub fn rotate(self, pivot: Hex, spin: Spin) -> Hex {
-        let d = self.sub(pivot);
-        let d = match spin {
-            Spin::Cw => Hex::new(d.q + d.r, -d.q),
-            Spin::Ccw => Hex::new(-d.r, d.q + d.r),
-        };
-        pivot.add(d)
-    }
-
-    /// This offset turned clockwise from facing 0 to facing `dir`.
-    pub fn turned(self, dir: usize) -> Hex {
-        (0..dir % 6).fold(self, |h, _| h.rotate(ORIGIN, Spin::Cw))
-    }
-}
-
-impl std::ops::Add for Hex {
-    type Output = Self;
-
-    fn add(self, o: Self) -> Self {
-        Hex::new(self.q + o.q, self.r + o.r)
-    }
-}
-
-impl std::ops::Sub for Hex {
-    type Output = Self;
-
-    fn sub(self, o: Self) -> Self {
-        Hex::new(self.q - o.q, self.r - o.r)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub enum Spin {
-    Cw,
-    Ccw,
-}
-
-impl Spin {
-    pub fn turn(self, dir: usize) -> usize {
-        let step = match self {
-            Spin::Cw => 1,
-            Spin::Ccw => 5,
-        };
-        (dir + step) % 6
-    }
-}
+pub use crate::geometry::{DIRS, Direction, Hex, ORIGIN, Spin};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub enum Instr {
@@ -108,15 +10,15 @@ pub enum Instr {
     Drop,
     Rot(Spin),
     Pivot(Spin),
-    Move(usize),
+    Move(Direction),
     Wait,
 }
 
 impl Instr {
-    pub fn posed(self, pivot: Hex, dir: usize) -> (Hex, usize) {
+    pub fn posed(self, pivot: Hex, dir: Direction) -> (Hex, Direction) {
         match self {
             Instr::Rot(spin) => (pivot, spin.turn(dir)),
-            Instr::Move(d) => (pivot.add(DIRS[(d + dir) % DIRS.len()]), dir),
+            Instr::Move(d) => (pivot.add(d.rotated(dir as usize).step()), dir),
             _ => (pivot, dir),
         }
     }
@@ -264,7 +166,7 @@ impl ActivationEnergy {
 pub struct Arm {
     pub length: ArmLength,
     pub pivot: Hex,
-    pub dir: usize,
+    pub dir: Direction,
     pub tape: Vec<Instr>,
     pub pc: usize,
     pub holding: bool,
@@ -298,7 +200,7 @@ impl ArmLength {
 }
 
 impl Arm {
-    pub fn new(length: ArmLength, pivot: Hex, dir: usize, tape: Vec<Instr>) -> Self {
+    pub fn new(length: ArmLength, pivot: Hex, dir: Direction, tape: Vec<Instr>) -> Self {
         Arm {
             length,
             pivot,
@@ -312,7 +214,7 @@ impl Arm {
     }
 
     pub fn hand(&self) -> Hex {
-        self.pivot.add(DIRS[self.dir].scale(self.length.cells()))
+        self.pivot.add(self.dir.step().scale(self.length.cells()))
     }
 
     /// The centre and spin of the turn this arm made to become `after`, if it made one.
@@ -329,7 +231,7 @@ impl Arm {
 
     pub fn cells(&self) -> Vec<Hex> {
         (0..=self.length.cells())
-            .map(|n| self.pivot.add(DIRS[self.dir].scale(n)))
+            .map(|n| self.pivot.add(self.dir.step().scale(n)))
             .collect()
     }
 
@@ -721,12 +623,12 @@ impl GlyphKind {
 pub struct Glyph {
     pub kind: GlyphKind,
     pub at: Hex,
-    pub dir: usize,
+    pub dir: Direction,
     pub energy: ActivationEnergy,
 }
 
 impl Glyph {
-    pub fn new(kind: GlyphKind, at: Hex, dir: usize) -> Self {
+    pub fn new(kind: GlyphKind, at: Hex, dir: Direction) -> Self {
         Glyph {
             kind,
             at,
@@ -740,7 +642,7 @@ impl Glyph {
             .rule()
             .slots
             .iter()
-            .map(move |s| self.at.add(s.at.turned(self.dir)))
+            .map(move |s| self.at.add(s.at.turned(self.dir as usize)))
     }
 
     pub fn cells(&self) -> impl Iterator<Item = Hex> {
@@ -749,7 +651,7 @@ impl Glyph {
         self.kind
             .cells()
             .into_iter()
-            .map(move |cell| at.add(cell.turned(dir)))
+            .map(move |cell| at.add(cell.turned(dir as usize)))
     }
 }
 
@@ -908,7 +810,6 @@ impl Portal {
 /// is left is the order in which arms act.
 ///
 /// Its methods keep, and rely on, these:
-/// - every direction is below six;
 /// - every bond joins two different atoms that exist, and no two bonds join the same pair;
 /// - no two things share a cell unless [`Id::may_share`] allows it.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -1138,7 +1039,7 @@ impl Sim {
             && set.arms.iter().all(|arm| {
                 arm.pivot
                     .checked_add(at)
-                    .and_then(|pivot| pivot.checked_add(DIRS[arm.dir].scale(arm.length.cells())))
+                    .and_then(|pivot| pivot.checked_add(arm.dir.step().scale(arm.length.cells())))
                     .is_some()
             })
             && self.blocked(set, at, picked).next().is_none()
@@ -1240,7 +1141,7 @@ impl Sim {
             .kind
             .cells()
             .iter()
-            .any(|cell| old.at.checked_add(cell.turned(old.dir)).is_none())
+            .any(|cell| old.at.checked_add(cell.turned(old.dir as usize)).is_none())
         {
             return None;
         }
@@ -1306,7 +1207,7 @@ impl Sim {
         if g.kind
             .vacant()
             .iter()
-            .map(|at| g.at.add(at.turned(g.dir)))
+            .map(|at| g.at.add(at.turned(g.dir as usize)))
             .any(|at| self.atom_at(at).is_some())
         {
             return None;
@@ -1452,7 +1353,7 @@ impl Sim {
         }
         if let GlyphKind::Converter(kind) = g.kind {
             let offset = g.kind.product().expect("a converter has an output");
-            let at = g.at.add(offset.turned(g.dir));
+            let at = g.at.add(offset.turned(g.dir as usize));
             let atom = self.spawn(Atom { kind, pos: at });
             events.push(TickEvent::Spawned {
                 glyph,
@@ -1679,10 +1580,17 @@ pub const PLACEMENTS: [Hex; 6] = [
 pub fn layout() -> Sim {
     let mut sim = Sim::empty();
     let output = Hex::new(-2, 3);
-    sim.glyphs
-        .push(Some(Glyph::new(GlyphKind::Output(Tier::One), output, 0)));
-    sim.arms
-        .push(Arm::new(ArmLength::One, ORIGIN, 0, vec![Instr::Wait]));
+    sim.glyphs.push(Some(Glyph::new(
+        GlyphKind::Output(Tier::One),
+        output,
+        Direction::East,
+    )));
+    sim.arms.push(Arm::new(
+        ArmLength::One,
+        ORIGIN,
+        Direction::East,
+        vec![Instr::Wait],
+    ));
     let recipe = Item::Machine(Machine::Arm(ArmLength::One))
         .recipe()
         .unwrap();
@@ -1699,14 +1607,20 @@ pub fn start() -> Sim {
     let mut portal = Portal::new(START_PORTAL);
     portal.sim = fixture(Machine::Arm(ArmLength::One)).sim;
     sim.portals.push(Some(portal));
-    sim.glyphs
-        .push(Some(Glyph::new(GlyphKind::Source, Hex::new(-4, 1), 0)));
-    sim.glyphs
-        .push(Some(Glyph::new(GlyphKind::Bonder, Hex::new(-1, 1), 0)));
+    sim.glyphs.push(Some(Glyph::new(
+        GlyphKind::Source,
+        Hex::new(-4, 1),
+        Direction::East,
+    )));
+    sim.glyphs.push(Some(Glyph::new(
+        GlyphKind::Bonder,
+        Hex::new(-1, 1),
+        Direction::East,
+    )));
     sim.glyphs.push(Some(Glyph::new(
         GlyphKind::Output(Tier::One),
         Hex::new(2, -2),
-        0,
+        Direction::East,
     )));
     sim
 }
@@ -1728,7 +1642,8 @@ pub struct Fixture {
 
 fn armed(length: ArmLength, tape: Vec<Instr>) -> Sim {
     let mut sim = Sim::empty();
-    sim.arms.push(Arm::new(length, ORIGIN, 0, tape));
+    sim.arms
+        .push(Arm::new(length, ORIGIN, Direction::East, tape));
     sim
 }
 
@@ -1775,7 +1690,8 @@ pub fn fixture(machine: Machine) -> Fixture {
         }
         Machine::Glyph(kind @ (GlyphKind::Source | GlyphKind::SourceTwo)) => {
             let mut sim = Sim::empty();
-            sim.glyphs.push(Some(Glyph::new(kind, ORIGIN, 0)));
+            sim.glyphs
+                .push(Some(Glyph::new(kind, ORIGIN, Direction::East)));
             Fixture {
                 sim,
                 ticks: 1,
@@ -1791,25 +1707,31 @@ pub fn fixture(machine: Machine) -> Fixture {
             let mut sim = armed(
                 ArmLength::One,
                 vec![
-                    Move(0),
+                    Move(Direction::East),
                     Grab,
-                    Move(3),
+                    Move(Direction::West),
                     cw,
                     cw,
                     Drop,
                     ccw,
                     ccw,
-                    Move(0),
+                    Move(Direction::East),
                     Grab,
-                    Move(3),
+                    Move(Direction::West),
                     cw,
                     Drop,
                 ],
             );
-            sim.glyphs
-                .push(Some(Glyph::new(GlyphKind::Source, Hex::new(2, 0), 3)));
-            sim.glyphs
-                .push(Some(Glyph::new(GlyphKind::Bonder, DIRS[2], 0)));
+            sim.glyphs.push(Some(Glyph::new(
+                GlyphKind::Source,
+                Hex::new(2, 0),
+                Direction::West,
+            )));
+            sim.glyphs.push(Some(Glyph::new(
+                GlyphKind::Bonder,
+                DIRS[2],
+                Direction::East,
+            )));
             Fixture {
                 sim,
                 ticks: 13,
@@ -1824,10 +1746,16 @@ pub fn fixture(machine: Machine) -> Fixture {
             }
         }
         Machine::Glyph(GlyphKind::SecondBond) => {
-            let mut sim = armed(ArmLength::One, vec![Move(0), Grab, Move(3), cw, Drop]);
-            sim.glyphs
-                .push(Some(Glyph::new(GlyphKind::Source, Hex::new(2, 0), 3)));
-            let glyph = Glyph::new(GlyphKind::SecondBond, DIRS[1], 1);
+            let mut sim = armed(
+                ArmLength::One,
+                vec![Move(Direction::East), Grab, Move(Direction::West), cw, Drop],
+            );
+            sim.glyphs.push(Some(Glyph::new(
+                GlyphKind::Source,
+                Hex::new(2, 0),
+                Direction::West,
+            )));
+            let glyph = Glyph::new(GlyphKind::SecondBond, DIRS[1], Direction::SouthEast);
             let bonded: Vec<usize> = glyph
                 .slots()
                 .skip(1)
@@ -1852,7 +1780,7 @@ pub fn fixture(machine: Machine) -> Fixture {
         }
         Machine::Glyph(GlyphKind::Breaker) => {
             let mut sim = armed(ArmLength::One, vec![Grab, cw, Drop]);
-            let glyph = Glyph::new(GlyphKind::Breaker, DIRS[0], 1);
+            let glyph = Glyph::new(GlyphKind::Breaker, DIRS[0], Direction::SouthEast);
             let pair: Vec<usize> = glyph.slots().map(|at| sim.spawn(base(at))).collect();
             sim.bonds.push(Bond {
                 a: pair[0],
@@ -1879,8 +1807,11 @@ pub fn fixture(machine: Machine) -> Fixture {
             let centre = form.centre(Tier::Two.radius()).expect("a centred wrap");
             let mut sim = Sim::empty();
             sim.place(&form.sim(), ORIGIN.sub(centre));
-            sim.glyphs
-                .push(Some(Glyph::new(GlyphKind::Reification, ORIGIN, 0)));
+            sim.glyphs.push(Some(Glyph::new(
+                GlyphKind::Reification,
+                ORIGIN,
+                Direction::East,
+            )));
             Fixture {
                 sim,
                 ticks: 1,
@@ -1891,7 +1822,11 @@ pub fn fixture(machine: Machine) -> Fixture {
             }
         }
         Machine::Glyph(GlyphKind::Converter(AtomKind::Amber)) => {
-            let glyph = Glyph::new(GlyphKind::Converter(AtomKind::Amber), ORIGIN, 0);
+            let glyph = Glyph::new(
+                GlyphKind::Converter(AtomKind::Amber),
+                ORIGIN,
+                Direction::East,
+            );
             let mut sim = Sim::empty();
             let ids: Vec<usize> = glyph.slots().map(|pos| sim.spawn(base(pos))).collect();
             sim.bonds.push(Bond {
@@ -1917,7 +1852,7 @@ pub fn fixture(machine: Machine) -> Fixture {
             }
         }
         Machine::Glyph(GlyphKind::Resonator) => {
-            let glyph = Glyph::new(GlyphKind::Resonator, ORIGIN, 0);
+            let glyph = Glyph::new(GlyphKind::Resonator, ORIGIN, Direction::East);
             let mut sim = Sim::empty();
             for pos in glyph.slots() {
                 sim.spawn(Atom {
@@ -1940,7 +1875,11 @@ pub fn fixture(machine: Machine) -> Fixture {
             }
         }
         Machine::Glyph(GlyphKind::Converter(AtomKind::Cobalt)) => {
-            let glyph = Glyph::new(GlyphKind::Converter(AtomKind::Cobalt), ORIGIN, 0);
+            let glyph = Glyph::new(
+                GlyphKind::Converter(AtomKind::Cobalt),
+                ORIGIN,
+                Direction::East,
+            );
             let mut sim = Sim::empty();
             sim.spawn(base(ORIGIN));
             sim.glyphs.push(Some(glyph));
@@ -1956,7 +1895,7 @@ pub fn fixture(machine: Machine) -> Fixture {
             }
         }
         Machine::Glyph(GlyphKind::Fuse) => {
-            let mut sim = armed(ArmLength::One, vec![Grab, Move(0)]);
+            let mut sim = armed(ArmLength::One, vec![Grab, Move(Direction::East)]);
             let end = FUSE_LENGTH as i32;
             let chain: Vec<usize> = (1..=end).map(|q| sim.spawn(base(Hex::new(q, 0)))).collect();
             for pair in chain.windows(2) {
@@ -1971,7 +1910,8 @@ pub fn fixture(machine: Machine) -> Fixture {
                 kind: AtomKind::Cobalt,
                 pos: fuel.add(DIRS[1]),
             });
-            sim.glyphs.push(Some(Glyph::new(GlyphKind::Fuse, fuel, 0)));
+            sim.glyphs
+                .push(Some(Glyph::new(GlyphKind::Fuse, fuel, Direction::East)));
             Fixture {
                 sim,
                 ticks: 2,
@@ -2018,7 +1958,7 @@ pub fn fixture(machine: Machine) -> Fixture {
             sim.glyphs.push(Some(Glyph::new(
                 GlyphKind::Output(tier),
                 Hex::new(DIRS[1].q * reach, DIRS[1].r * reach),
-                0,
+                Direction::East,
             )));
             Fixture {
                 sim,
@@ -2036,7 +1976,7 @@ mod tests {
 
     #[test]
     fn tier_two_has_six_cells_and_two_independent_outlets_at_every_turn() {
-        for dir in 0..6 {
+        for dir in Direction::ALL {
             let at = Hex::new(4, -3);
             let g = Glyph::new(GlyphKind::SourceTwo, at, dir);
             let expected = [
@@ -2049,7 +1989,7 @@ mod tests {
             ];
             assert_eq!(
                 g.cells().collect::<Vec<_>>(),
-                expected.map(|h| at.add(h.turned(dir)))
+                expected.map(|h| at.add(h.turned(dir as usize)))
             );
             let mut sim = Sim::empty();
             sim.glyphs.push(Some(g));
@@ -2080,12 +2020,12 @@ mod tests {
 
     #[test]
     fn tier_two_emits_once_per_free_seat_and_fires_once_for_the_machine() {
-        for dir in 0..6 {
+        for dir in Direction::ALL {
             for mask in 0..4 {
                 let mut sim = Sim::empty();
                 let at = Hex::new(4, -3);
                 let g = Glyph::new(GlyphKind::SourceTwo, at, dir);
-                let seats = [at, at.add(DIRS[0].turned(dir))];
+                let seats = [at, at.add(DIRS[0].turned(dir as usize))];
                 assert_eq!(g.slots().collect::<Vec<_>>(), seats);
                 sim.glyphs.push(Some(g));
                 for (index, pos) in seats.into_iter().enumerate() {
@@ -2151,7 +2091,7 @@ mod tests {
         );
         assert_eq!(recipe.crafts(), None);
         assert_eq!(recipe.sim().component(0).len(), 5);
-        for dir in 0..6 {
+        for dir in Direction::ALL {
             let old = Glyph::new(GlyphKind::Source, Hex::new(3, 2), dir);
             let mut sim = Sim::empty();
             sim.glyphs.push(Some(old));
@@ -2173,7 +2113,9 @@ mod tests {
                             pos: cell,
                         });
                     } else {
-                        blocked.arms.push(Arm::new(ArmLength::One, cell, 0, vec![]));
+                        blocked
+                            .arms
+                            .push(Arm::new(ArmLength::One, cell, Direction::East, vec![]));
                     }
                     let before = serde_json::to_vec(&blocked).unwrap();
                     assert!(blocked.upgrade(0, &recipe.sim()).is_none());
@@ -2203,7 +2145,7 @@ mod tests {
     fn activation_energy_is_set_by_its_tick_event_and_decays_exactly_on_the_tick_grid() {
         let mut sim = Sim::empty();
         sim.glyphs
-            .push(Some(Glyph::new(GlyphKind::Source, ORIGIN, 0)));
+            .push(Some(Glyph::new(GlyphKind::Source, ORIGIN, Direction::East)));
 
         assert_eq!(sim.glyphs[0].unwrap().energy.level(), 0);
         sim.step();
@@ -2220,7 +2162,7 @@ mod tests {
         Glyph {
             kind: GlyphKind::Source,
             at,
-            dir: 0,
+            dir: Direction::East,
             energy: ActivationEnergy::default(),
         }
     }
@@ -2229,8 +2171,12 @@ mod tests {
         let mut sim = Sim::empty();
         sim.glyphs = glyphs.into_iter().map(Some).collect();
 
-        sim.arms
-            .push(Arm::new(ArmLength::One, Hex::new(0, 0), 0, tape));
+        sim.arms.push(Arm::new(
+            ArmLength::One,
+            Hex::new(0, 0),
+            Direction::East,
+            tape,
+        ));
         sim
     }
 
@@ -2255,7 +2201,7 @@ mod tests {
         for _ in 0..4 {
             sim.step();
         }
-        assert_eq!(sim.arms[0].dir, 2);
+        assert_eq!(sim.arms[0].dir, Direction::SouthWest);
         assert_eq!(sim.atoms[a].unwrap().pos, Hex::new(0, -1));
         assert_eq!(sim.atoms[b].unwrap().pos, Hex::new(-1, 0));
     }
@@ -2267,7 +2213,7 @@ mod tests {
         let mut sim = Sim::empty();
         for (i, length) in ArmLength::ALL.into_iter().enumerate() {
             let pivot = Hex::new(i as i32 * 8, 0);
-            let arm = Arm::new(length, pivot, 0, tape.clone());
+            let arm = Arm::new(length, pivot, Direction::East, tape.clone());
             sim.spawn(Atom {
                 kind: AtomKind::Base,
                 pos: arm.hand(),
@@ -2308,7 +2254,7 @@ mod tests {
         sim.arms.push(Arm::new(
             ArmLength::One,
             Hex::new(2, -2),
-            4,
+            Direction::NorthWest,
             vec![Wait, Wait, Grab, Rot(Spin::Cw)],
         ));
         put(&mut sim, 1, 0);
@@ -2333,7 +2279,7 @@ mod tests {
         sim.arms.push(Arm::new(
             ArmLength::One,
             Hex::new(2, 0),
-            3,
+            Direction::West,
             vec![Grab, Wait, Drop, Wait],
         ));
         put(&mut sim, 1, 0);
@@ -2357,7 +2303,7 @@ mod tests {
         sim.arms.push(Arm::new(
             ArmLength::One,
             Hex::new(2, -2),
-            3,
+            Direction::West,
             vec![Grab, Rot(Spin::Cw)],
         ));
         put(&mut sim, 1, 0);
@@ -2414,8 +2360,11 @@ mod tests {
             if let Some(kind) = kind {
                 bond(&mut sim, a, b, kind);
             }
-            sim.glyphs
-                .push(Some(Glyph::new(GlyphKind::Breaker, ORIGIN, 0)));
+            sim.glyphs.push(Some(Glyph::new(
+                GlyphKind::Breaker,
+                ORIGIN,
+                Direction::East,
+            )));
             let tick = sim.step();
             let fired = tick
                 .events
@@ -2435,7 +2384,7 @@ mod tests {
         let bonder = Glyph {
             kind: GlyphKind::Bonder,
             at: Hex::new(0, 0),
-            dir: 0,
+            dir: Direction::East,
             energy: ActivationEnergy::default(),
         };
         let mut sim = bench(vec![Instr::Wait], vec![bonder]);
@@ -2461,17 +2410,16 @@ mod tests {
         for target in targets {
             for amber_first in [false, true] {
                 let mut sim = chain.clone();
-                let (dir, at) = DIRS
-                    .iter()
-                    .enumerate()
-                    .map(|(dir, step)| (dir, target.add(*step)))
+                let (dir, at) = Direction::ALL
+                    .into_iter()
+                    .map(|dir| (dir, target.add(dir.step())))
                     .find(|(_, at)| sim.atom_at(*at).is_none())
                     .unwrap();
                 sim.place(&amber, at);
                 let base = sim.atom_at(target).unwrap();
                 let amber = sim.atom_at(at).unwrap();
                 let (bonder_at, bonder_dir) = if amber_first {
-                    (at, (dir + 3) % 6)
+                    (at, dir.rotated(3))
                 } else {
                     (target, dir)
                 };
@@ -2514,7 +2462,7 @@ mod tests {
         let bonder = Glyph {
             kind: GlyphKind::Bonder,
             at: Hex::new(1, 0),
-            dir: 1,
+            dir: Direction::SouthEast,
             energy: ActivationEnergy::default(),
         };
         assert_eq!(
@@ -2546,7 +2494,7 @@ mod tests {
         let second = Glyph {
             kind: GlyphKind::SecondBond,
             at: Hex::new(1, 0),
-            dir: 1,
+            dir: Direction::SouthEast,
             energy: ActivationEnergy::default(),
         };
         assert_eq!(
@@ -2595,7 +2543,7 @@ mod tests {
         let second = Glyph {
             kind: GlyphKind::SecondBond,
             at: Hex::new(1, 0),
-            dir: 1,
+            dir: Direction::SouthEast,
             energy: ActivationEnergy::default(),
         };
         let mut sim = bench(vec![Instr::Wait], vec![second]);
@@ -2616,7 +2564,7 @@ mod tests {
         let second = Glyph {
             kind: GlyphKind::SecondBond,
             at: Hex::new(1, 0),
-            dir: 1,
+            dir: Direction::SouthEast,
             energy: ActivationEnergy::default(),
         };
         let mut sim = bench(vec![Instr::Wait], vec![second]);
@@ -2640,7 +2588,7 @@ mod tests {
         Glyph {
             kind: GlyphKind::Output(tier),
             at,
-            dir: 0,
+            dir: Direction::East,
             energy: ActivationEnergy::default(),
         }
     }
@@ -2671,8 +2619,11 @@ mod tests {
             for right in AtomKind::ALL {
                 for fuel in AtomKind::ALL {
                     let mut sim = Sim::empty();
-                    sim.glyphs
-                        .push(Some(Glyph::new(GlyphKind::SecondBond, ORIGIN, 0)));
+                    sim.glyphs.push(Some(Glyph::new(
+                        GlyphKind::SecondBond,
+                        ORIGIN,
+                        Direction::East,
+                    )));
                     let feed = sim.spawn(Atom {
                         kind: fuel,
                         pos: ORIGIN,
@@ -2828,7 +2779,7 @@ mod tests {
 
     #[test]
     fn resonance_changes_both_lone_ambers_in_place_at_every_turn_once() {
-        for dir in 0..6 {
+        for dir in Direction::ALL {
             let mut sim = Sim::empty();
             let glyph = Glyph::new(GlyphKind::Resonator, Hex::new(3, -2), dir);
             let positions: Vec<_> = glyph.slots().collect();
@@ -2949,7 +2900,7 @@ mod tests {
         assert_eq!(blocked.bonds, before.bonds);
     }
 
-    fn fused(dir: usize, length: usize, input: AtomKind) -> (Sim, Vec<usize>, usize) {
+    fn fused(dir: Direction, length: usize, input: AtomKind) -> (Sim, Vec<usize>, usize) {
         let at = Hex::new(3, -2);
         let mut sim = Sim::empty();
         sim.glyphs.push(Some(Glyph::new(GlyphKind::Fuse, at, dir)));
@@ -2957,7 +2908,7 @@ mod tests {
             .map(|i| {
                 sim.spawn(Atom {
                     kind: AtomKind::Base,
-                    pos: at.add(DIRS[(dir + 3) % 6].scale(i)),
+                    pos: at.add(dir.rotated(3).step().scale(i)),
                 })
             })
             .collect();
@@ -2966,7 +2917,7 @@ mod tests {
         }
         let seat = sim.spawn(Atom {
             kind: input,
-            pos: at.add(DIRS[(dir + 1) % 6]),
+            pos: at.add(dir.rotated(1).step()),
         });
         (sim, chain, seat)
     }
@@ -2974,7 +2925,10 @@ mod tests {
     #[test]
     fn the_fuse_burns_only_the_end_of_a_chain_that_fills_it_and_changes_the_cobalt_in_place_at_every_turn()
      {
-        for (dir, length) in (0..6).zip([FUSE_LENGTH, FUSE_LENGTH + 3].into_iter().cycle()) {
+        for (dir, length) in Direction::ALL
+            .into_iter()
+            .zip([FUSE_LENGTH, FUSE_LENGTH + 3].into_iter().cycle())
+        {
             let (mut sim, chain, seat) = fused(dir, length, AtomKind::Cobalt);
             let before = sim.clone();
             let events = sim.step().events;
@@ -2991,7 +2945,7 @@ mod tests {
                         atoms: vec![chain[0]],
                     },
                 ],
-                "turn {dir}"
+                "turn {dir:?}"
             );
             assert_eq!(sim.atoms[chain[0]], None);
             for id in &chain[1..] {
@@ -3009,7 +2963,7 @@ mod tests {
             assert_eq!(sim.inventory, before.inventory);
             let after = sim.clone();
             sim.step();
-            assert_eq!(sim.atoms, after.atoms, "jade does not refire, turn {dir}");
+            assert_eq!(sim.atoms, after.atoms, "jade does not refire, turn {dir:?}");
         }
     }
 
@@ -3021,13 +2975,16 @@ mod tests {
             assert_eq!(sim.atoms, before.atoms, "{why}");
             assert_eq!(sim.bonds, before.bonds, "{why}");
         };
-        unchanged(fused(0, 1, AtomKind::Cobalt).0, "a lone atom is no chain");
         unchanged(
-            fused(0, FUSE_LENGTH - 1, AtomKind::Cobalt).0,
+            fused(Direction::East, 1, AtomKind::Cobalt).0,
+            "a lone atom is no chain",
+        );
+        unchanged(
+            fused(Direction::East, FUSE_LENGTH - 1, AtomKind::Cobalt).0,
             "a chain shorter than the trough",
         );
         for branched in [0, FUSE_LENGTH / 2] {
-            let (mut sim, chain, _) = fused(0, FUSE_LENGTH, AtomKind::Cobalt);
+            let (mut sim, chain, _) = fused(Direction::East, FUSE_LENGTH, AtomKind::Cobalt);
             let below = sim.spawn(Atom {
                 kind: AtomKind::Base,
                 pos: sim.atoms[chain[branched]].unwrap().pos.add(DIRS[5]),
@@ -3041,19 +2998,22 @@ mod tests {
             AtomKind::Plum,
             AtomKind::Jade,
         ] {
-            unchanged(fused(0, FUSE_LENGTH, wrong).0, "a wrong input");
+            unchanged(
+                fused(Direction::East, FUSE_LENGTH, wrong).0,
+                "a wrong input",
+            );
         }
-        let (mut amber_chain, chain, _) = fused(0, FUSE_LENGTH, AtomKind::Cobalt);
+        let (mut amber_chain, chain, _) = fused(Direction::East, FUSE_LENGTH, AtomKind::Cobalt);
         amber_chain.atoms[chain[0]].as_mut().unwrap().kind = AtomKind::Amber;
         unchanged(amber_chain, "an amber end");
-        let (mut tied, _, seat) = fused(0, FUSE_LENGTH, AtomKind::Cobalt);
+        let (mut tied, _, seat) = fused(Direction::East, FUSE_LENGTH, AtomKind::Cobalt);
         let tail = tied.spawn(Atom {
             kind: AtomKind::Base,
             pos: tied.atoms[seat].unwrap().pos.add(DIRS[0]),
         });
         bond(&mut tied, seat, tail, BondKind::Single);
         unchanged(tied, "a bonded input");
-        let (mut empty, _, seat) = fused(0, FUSE_LENGTH, AtomKind::Cobalt);
+        let (mut empty, _, seat) = fused(Direction::East, FUSE_LENGTH, AtomKind::Cobalt);
         empty.atoms[seat] = None;
         unchanged(empty, "no input");
     }
@@ -3062,7 +3022,7 @@ mod tests {
     fn an_arm_pushes_a_chain_through_the_fuse_until_the_stub_no_longer_fills_it_then_stalls() {
         use Instr::*;
         let length = FUSE_LENGTH + 2;
-        let (mut sim, chain, seat) = fused(0, length, AtomKind::Cobalt);
+        let (mut sim, chain, seat) = fused(Direction::East, length, AtomKind::Cobalt);
         let fuel = Hex::new(3, -2);
         for id in &chain {
             let atom = sim.atoms[*id].as_mut().unwrap();
@@ -3072,8 +3032,13 @@ mod tests {
         sim.arms.push(Arm::new(
             ArmLength::One,
             pivot,
-            5,
-            vec![Grab, Move(1), Drop, Move(4)],
+            Direction::NorthEast,
+            vec![
+                Grab,
+                Move(Direction::SouthEast),
+                Drop,
+                Move(Direction::NorthWest),
+            ],
         ));
         let mut conversions = 0;
         for _ in 0..48 {
@@ -3112,16 +3077,20 @@ mod tests {
 
     #[test]
     fn the_cobalt_converter_occupies_its_four_cell_rhombus_at_every_turn() {
-        let glyph = Glyph::new(GlyphKind::Converter(AtomKind::Cobalt), ORIGIN, 0);
+        let glyph = Glyph::new(
+            GlyphKind::Converter(AtomKind::Cobalt),
+            ORIGIN,
+            Direction::East,
+        );
         let expected = [ORIGIN, Hex::new(1, 0), Hex::new(0, 1), Hex::new(1, 1)];
-        for turn in 0..6 {
+        for turn in Direction::ALL {
             let turned = Glyph::new(glyph.kind, ORIGIN, turn)
                 .cells()
                 .collect::<Vec<_>>();
             assert_eq!(
                 turned,
-                expected.map(|cell| cell.turned(turn)),
-                "turn {turn}"
+                expected.map(|cell| cell.turned(turn as usize)),
+                "turn {turn:?}"
             );
         }
     }
@@ -3218,8 +3187,11 @@ mod tests {
         sim.place(&form.sim(), ORIGIN.sub(centre));
         let centre_atom = sim.atom_at(ORIGIN).unwrap();
         sim.atoms[centre_atom].as_mut().unwrap().kind = centre_kind;
-        sim.glyphs
-            .push(Some(Glyph::new(GlyphKind::Reification, ORIGIN, 0)));
+        sim.glyphs.push(Some(Glyph::new(
+            GlyphKind::Reification,
+            ORIGIN,
+            Direction::East,
+        )));
         sim
     }
 
@@ -3431,7 +3403,7 @@ mod tests {
         let second = Glyph {
             kind: GlyphKind::SecondBond,
             at: Hex::new(1, 0),
-            dir: 1,
+            dir: Direction::SouthEast,
             energy: ActivationEnergy::default(),
         };
         let mut sim = bench(vec![Grab, Wait], vec![second]);
@@ -3455,7 +3427,7 @@ mod tests {
         let second = Glyph {
             kind: GlyphKind::SecondBond,
             at: Hex::new(1, -1),
-            dir: 0,
+            dir: Direction::East,
             energy: ActivationEnergy::default(),
         };
         assert_eq!(
@@ -3464,7 +3436,7 @@ mod tests {
         );
         let mut sim = bench(vec![Grab, Rot(Spin::Cw)], vec![second]);
         sim.arms[0].pivot = Hex::new(1, 0);
-        sim.arms[0].dir = 1;
+        sim.arms[0].dir = Direction::SouthEast;
         let sacrificial = put(&mut sim, 1, -1);
         let held = put(&mut sim, 2, -1);
         let other = put(&mut sim, 2, -2);
@@ -3488,8 +3460,18 @@ mod tests {
     #[test]
     fn a_drop_and_a_grab_of_one_atom_in_one_tick_end_the_same_in_either_arm_order() {
         use Instr::*;
-        let dropper = Arm::new(ArmLength::One, Hex::new(0, 0), 0, vec![Grab, Drop, Wait]);
-        let grabber = Arm::new(ArmLength::One, Hex::new(2, 0), 3, vec![Wait, Grab, Wait]);
+        let dropper = Arm::new(
+            ArmLength::One,
+            Hex::new(0, 0),
+            Direction::East,
+            vec![Grab, Drop, Wait],
+        );
+        let grabber = Arm::new(
+            ArmLength::One,
+            Hex::new(2, 0),
+            Direction::West,
+            vec![Wait, Grab, Wait],
+        );
         let ends: Vec<_> = [true, false]
             .into_iter()
             .map(|dropper_first| {
@@ -3528,7 +3510,7 @@ mod tests {
         sim.step();
         sim.step();
         assert_eq!(sim.arms[0].stall, None);
-        assert_eq!(sim.arms[0].dir, 0);
+        assert_eq!(sim.arms[0].dir, Direction::East);
         assert_eq!(sim.atoms[a].unwrap().pos, Hex::new(1, 0));
         assert_eq!(sim.atoms[b].unwrap().pos, Hex::new(1, -1));
         sim.step();
@@ -3571,7 +3553,7 @@ mod tests {
         sim.arms.push(Arm::new(
             ArmLength::One,
             Hex::new(3, -1),
-            3,
+            Direction::West,
             vec![Grab, Wait, Drop, Wait],
         ));
         sim.step();
@@ -3591,7 +3573,7 @@ mod tests {
         sim.arms.push(Arm::new(
             ArmLength::One,
             Hex::new(2, -2),
-            4,
+            Direction::NorthWest,
             vec![Grab, Wait, Drop, Wait],
         ));
         let a = put(&mut sim, 1, 0);
@@ -3649,17 +3631,22 @@ mod tests {
 
     #[test]
     fn a_move_translates_the_pose_and_the_six_moves_compose_to_a_ring() {
-        let start = (Hex::new(2, -1), 3);
-        let (pivot, dir) = Instr::Move(0).posed(start.0, start.1);
-        assert_eq!((pivot, dir), (Hex::new(1, -1), 3));
-        let ring = (0..6).fold(start, |(p, d), k| Instr::Move(k).posed(p, d));
+        let start = (Hex::new(2, -1), Direction::West);
+        let (pivot, dir) = Instr::Move(Direction::East).posed(start.0, start.1);
+        assert_eq!((pivot, dir), (Hex::new(1, -1), Direction::West));
+        let ring = Direction::ALL
+            .into_iter()
+            .fold(start, |(p, d), k| Instr::Move(k).posed(p, d));
         assert_eq!(ring, start);
-        for k in 0..6 {
+        for k in Direction::ALL {
             let there = Instr::Move(k).posed(start.0, start.1);
-            assert_eq!(Instr::Move((k + 3) % 6).posed(there.0, there.1), start);
+            assert_eq!(Instr::Move(k.rotated(3)).posed(there.0, there.1), start);
             assert_ne!(there, start);
         }
-        assert_eq!(Instr::Rot(Spin::Cw).posed(start.0, start.1), (start.0, 4));
+        assert_eq!(
+            Instr::Rot(Spin::Cw).posed(start.0, start.1),
+            (start.0, Direction::NorthWest)
+        );
         for instr in [
             Instr::Grab,
             Instr::Drop,
@@ -3673,12 +3660,16 @@ mod tests {
     #[test]
     fn a_move_carries_the_arm_and_its_held_compound_one_cell() {
         use Instr::*;
-        let (mut sim, a, b) = held_pair(vec![Grab, Move(1), Move(4)]);
+        let (mut sim, a, b) = held_pair(vec![
+            Grab,
+            Move(Direction::SouthEast),
+            Move(Direction::NorthWest),
+        ]);
         sim.step();
         sim.step();
         assert_eq!(sim.arms[0].stall, None);
         assert_eq!(sim.arms[0].pivot, Hex::new(1, -1));
-        assert_eq!(sim.arms[0].dir, 0);
+        assert_eq!(sim.arms[0].dir, Direction::East);
         assert_eq!(sim.arms[0].hand(), Hex::new(2, -1));
         assert_eq!(sim.atoms[a].unwrap().pos, Hex::new(2, -1));
         assert_eq!(sim.atoms[b].unwrap().pos, Hex::new(3, -2));
@@ -3692,11 +3683,11 @@ mod tests {
     #[test]
     fn a_move_whose_held_atom_would_land_on_another_atom_stalls_until_it_clears() {
         use Instr::*;
-        let mut sim = bench(vec![Grab, Move(0)], Vec::new());
+        let mut sim = bench(vec![Grab, Move(Direction::East)], Vec::new());
         sim.arms.push(Arm::new(
             ArmLength::One,
             Hex::new(3, 0),
-            3,
+            Direction::West,
             vec![Wait, Wait, Grab, Rot(Spin::Cw)],
         ));
         put(&mut sim, 1, 0);
@@ -3719,11 +3710,11 @@ mod tests {
     #[test]
     fn a_move_under_two_hands_stalls_and_names_the_other_hand() {
         use Instr::*;
-        let mut sim = bench(vec![Grab, Move(2)], Vec::new());
+        let mut sim = bench(vec![Grab, Move(Direction::SouthWest)], Vec::new());
         sim.arms.push(Arm::new(
             ArmLength::One,
             Hex::new(2, 0),
-            3,
+            Direction::West,
             vec![Grab, Wait, Drop, Wait],
         ));
         put(&mut sim, 1, 0);
@@ -3739,7 +3730,7 @@ mod tests {
     }
 
     fn base_move_onto(sim: &mut Sim) -> Option<Stall> {
-        sim.arms[0].tape = vec![Instr::Move(3)];
+        sim.arms[0].tape = vec![Instr::Move(Direction::West)];
         sim.step();
         sim.arms[0].stall
     }
@@ -3751,11 +3742,15 @@ mod tests {
         assert_eq!(sim.arms[0].pivot, ORIGIN);
 
         let mut sim = bench(Vec::new(), Vec::new());
-        sim.arms
-            .push(Arm::new(ArmLength::One, Hex::new(-1, 0), 0, Vec::new()));
+        sim.arms.push(Arm::new(
+            ArmLength::One,
+            Hex::new(-1, 0),
+            Direction::East,
+            Vec::new(),
+        ));
         assert_eq!(base_move_onto(&mut sim), Some(Stall::Illegal));
         sim.arms.swap(0, 1);
-        sim.arms[1].tape = vec![Instr::Move(3)];
+        sim.arms[1].tape = vec![Instr::Move(Direction::West)];
         sim.step();
         assert_eq!(sim.arms[1].stall, Some(Stall::Illegal));
         assert_eq!(sim.arms[1].pivot, ORIGIN);
@@ -3764,9 +3759,16 @@ mod tests {
         put(&mut sim, -1, 0);
         assert_eq!(base_move_onto(&mut sim), Some(Stall::Illegal));
 
-        let mut sim = bench(vec![Instr::Move(2)], vec![source(Hex::new(3, -1))]);
-        sim.arms
-            .push(Arm::new(ArmLength::One, Hex::new(-1, -1), 0, Vec::new()));
+        let mut sim = bench(
+            vec![Instr::Move(Direction::SouthWest)],
+            vec![source(Hex::new(3, -1))],
+        );
+        sim.arms.push(Arm::new(
+            ArmLength::One,
+            Hex::new(-1, -1),
+            Direction::East,
+            Vec::new(),
+        ));
         put(&mut sim, 0, -2);
         sim.step();
         assert_eq!(sim.arms[0].stall, None);
@@ -3778,14 +3780,18 @@ mod tests {
         use Instr::*;
         let (mut sim, _, b) = held_pair(vec![Grab, Pivot(Spin::Ccw), Rot(Spin::Cw)]);
         sim.arms[0].pivot = Hex::new(2, 0);
-        sim.arms[0].dir = 3;
+        sim.arms[0].dir = Direction::West;
         sim.step();
         sim.step();
         assert_eq!(sim.arms[0].stall, Some(Stall::Illegal));
         assert_eq!(sim.atoms[b].unwrap().pos, Hex::new(2, -1));
         sim.arms[0].tape.remove(1);
-        sim.arms
-            .push(Arm::new(ArmLength::One, Hex::new(1, 1), 0, Vec::new()));
+        sim.arms.push(Arm::new(
+            ArmLength::One,
+            Hex::new(1, 1),
+            Direction::East,
+            Vec::new(),
+        ));
         sim.step();
         assert_eq!(sim.arms[0].stall, Some(Stall::Illegal));
         assert_eq!(sim.atoms[b].unwrap().pos, Hex::new(2, -1));
@@ -3798,7 +3804,10 @@ mod tests {
     #[test]
     fn a_closed_hand_that_moves_onto_an_atom_holds_it() {
         use Instr::*;
-        let mut sim = bench(vec![Move(0), Move(0)], Vec::new());
+        let mut sim = bench(
+            vec![Move(Direction::East), Move(Direction::East)],
+            Vec::new(),
+        );
         sim.arms[0].holding = true;
         put(&mut sim, 2, 0);
         sim.step();
@@ -3811,41 +3820,44 @@ mod tests {
     #[test]
     fn the_source_occupies_its_centre_and_five_neighbours_through_all_six_turns() {
         let at = Hex::new(3, -2);
-        for dir in 0..6 {
+        for dir in Direction::ALL {
             let source = Glyph::new(GlyphKind::Source, at, dir);
             let mut cells: Vec<Hex> = source.cells().collect();
             let mut expected: Vec<Hex> = std::iter::once(at)
                 .chain(
                     DIRS.iter()
                         .enumerate()
-                        .filter(|(i, _)| *i != dir)
+                        .filter(|(i, _)| *i != dir as usize)
                         .map(|(_, d)| at.add(*d)),
                 )
                 .collect();
             let key = |cell: &Hex| (cell.q, cell.r);
             cells.sort_by_key(key);
             expected.sort_by_key(key);
-            assert_eq!(cells, expected, "turn {dir}");
-            assert_eq!(source.slots().collect::<Vec<_>>(), [at], "turn {dir}");
+            assert_eq!(cells, expected, "turn {dir:?}");
+            assert_eq!(source.slots().collect::<Vec<_>>(), [at], "turn {dir:?}");
         }
     }
 
     #[test]
     fn source_placement_is_refused_at_each_occupied_cell_and_fits_at_the_open_neighbour() {
-        let source = Glyph::new(GlyphKind::Source, ORIGIN, 0);
+        let source = Glyph::new(GlyphKind::Source, ORIGIN, Direction::East);
         let mut set = Sim::empty();
         set.glyphs.push(Some(source));
         for cell in source.cells() {
             let mut world = Sim::empty();
             world
                 .arms
-                .push(Arm::new(ArmLength::One, cell, 0, Vec::new()));
+                .push(Arm::new(ArmLength::One, cell, Direction::East, Vec::new()));
             assert!(!world.fits(&set, ORIGIN, &[]), "{cell:?}");
         }
         let mut world = Sim::empty();
-        world
-            .arms
-            .push(Arm::new(ArmLength::One, DIRS[0], 0, Vec::new()));
+        world.arms.push(Arm::new(
+            ArmLength::One,
+            DIRS[0],
+            Direction::East,
+            Vec::new(),
+        ));
         assert!(world.fits(&set, ORIGIN, &[]));
     }
 
@@ -3898,10 +3910,17 @@ mod tests {
     #[test]
     fn tick_zero_emits_the_exact_source_and_stall_events_in_simulation_order() {
         let mut sim = Sim::empty();
-        sim.glyphs
-            .push(Some(Glyph::new(GlyphKind::Source, Hex::new(2, 0), 0)));
-        sim.arms
-            .push(Arm::new(ArmLength::One, ORIGIN, 0, vec![Instr::Grab]));
+        sim.glyphs.push(Some(Glyph::new(
+            GlyphKind::Source,
+            Hex::new(2, 0),
+            Direction::East,
+        )));
+        sim.arms.push(Arm::new(
+            ArmLength::One,
+            ORIGIN,
+            Direction::East,
+            vec![Instr::Grab],
+        ));
         let tick = sim.step();
         assert_eq!(
             tick,

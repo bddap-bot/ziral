@@ -2,6 +2,7 @@
 
 use super::*;
 use sim::{Atom, AtomKind, Bond};
+use ziral_sim::sim::Direction;
 
 pub const REGRAB_STEP: Vec2 = Vec2::new(-18.0, -6.0);
 
@@ -215,7 +216,7 @@ pub enum Frame {
 }
 
 fn second_bond(extra: &[Hex]) -> (Sim, Vec<usize>) {
-    let glyph = Glyph::new(GlyphKind::SecondBond, Hex::new(1, -1), 0);
+    let glyph = Glyph::new(GlyphKind::SecondBond, Hex::new(1, -1), Direction::East);
     let mut sim = Sim::empty();
     sim.glyphs.push(Some(glyph));
     let ids: Vec<usize> = extra
@@ -298,8 +299,8 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             world.sim.arms.push(Arm::new(
                 ArmLength::One,
                 Hex::new(-6, -3),
-                0,
-                vec![Instr::Move(0), Instr::Wait],
+                Direction::East,
+                vec![Instr::Move(Direction::East), Instr::Wait],
             ));
             world.set_running(true);
             world.set_pointer(None);
@@ -326,8 +327,18 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             world.set_hover(None);
             match look::named(&name[8..]) {
                 Machine::Portal => world.sim.portals.push(Some(sim::Portal::new(FOCUS))),
-                Machine::Glyph(kind) => world.sim.glyphs.push(Some(Glyph::new(kind, FOCUS, 0))),
-                Machine::Arm(length) => world.sim.arms.push(Arm::new(length, FOCUS, 0, Vec::new())),
+                Machine::Glyph(kind) => {
+                    world
+                        .sim
+                        .glyphs
+                        .push(Some(Glyph::new(kind, FOCUS, Direction::East)))
+                }
+                Machine::Arm(length) => {
+                    world
+                        .sim
+                        .arms
+                        .push(Arm::new(length, FOCUS, Direction::East, Vec::new()))
+                }
             }
             world.set_period(f32::INFINITY);
         }
@@ -337,7 +348,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             world
                 .sim
                 .glyphs
-                .push(Some(Glyph::new(GlyphKind::Source, source, 0)));
+                .push(Some(Glyph::new(GlyphKind::Source, source, Direction::East)));
             let home = Hex::new(3, -1);
             world.sim.place(&form::source_upgrade().sim(), home);
             let grab = home + form::source_upgrade().atoms()[0].0;
@@ -397,7 +408,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             world.sim.arms.push(Arm::new(
                 ArmLength::One,
                 Hex::new(3, -3),
-                0,
+                Direction::East,
                 KEYS.map(|key| key.instr).to_vec(),
             ));
             world.edit().focus_tape(0);
@@ -529,23 +540,26 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
         "tab-released" => keys = vec![(Tab, false)],
         "texture-micro" => {
             let mut sim = Sim::empty();
-            let mut arm = Arm::new(ArmLength::One, Hex::new(-1, 0), 0, Vec::new());
+            let mut arm = Arm::new(ArmLength::One, Hex::new(-1, 0), Direction::East, Vec::new());
             arm.holding = true;
             sim.spawn(Atom {
                 kind: AtomKind::Base,
                 pos: arm.hand(),
             });
             sim.arms.push(arm);
-            sim.glyphs
-                .push(Some(Glyph::new(GlyphKind::Bonder, Hex::new(0, 0), 0)));
+            sim.glyphs.push(Some(Glyph::new(
+                GlyphKind::Bonder,
+                Hex::new(0, 0),
+                Direction::East,
+            )));
             world.sim = sim;
             world.edit().focus_tape(0);
         }
         "texture-wide" => {
             let mut sim = Sim::empty();
             for (k, pivot) in sim::PLACEMENTS.into_iter().enumerate() {
-                let dir = k % 6;
-                let away = DIRS[(dir + 2) % 6];
+                let dir = Direction::ALL[k % 6];
+                let away = dir.rotated(2).step();
                 let mut arm = Arm::new(ArmLength::One, pivot, dir, Vec::new());
                 arm.holding = true;
                 sim.spawn(Atom {
@@ -565,17 +579,17 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
         }
         "source-ring:near" | "source-ring:far" => {
             world.sim = Sim::empty();
-            for (dir, at) in DIRS.into_iter().enumerate() {
+            for (dir, at) in Direction::ALL.into_iter().zip(DIRS) {
                 world.sim.glyphs.push(Some(Glyph::new(
                     GlyphKind::Bonder,
-                    FOCUS + at.scale(if dir == 0 { 1 } else { 2 }),
+                    FOCUS + at.scale(if dir == Direction::East { 1 } else { 2 }),
                     dir,
                 )));
             }
-            world
-                .sim
-                .glyphs
-                .insert(3, Some(Glyph::new(GlyphKind::Source, FOCUS, 0)));
+            world.sim.glyphs.insert(
+                3,
+                Some(Glyph::new(GlyphKind::Source, FOCUS, Direction::East)),
+            );
             world.sim.glyphs.insert(2, None);
             world.set_pointer(None);
             if name == "source-ring:far" {
@@ -590,7 +604,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             world.sim.arms.push(Arm::new(
                 ArmLength::One,
                 Hex::new(3, -3),
-                0,
+                Direction::East,
                 KEYS.map(|key| key.instr).to_vec(),
             ));
             let arm = world.sim.arms.len() - 1;
@@ -602,7 +616,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             world
                 .sim
                 .arms
-                .push(Arm::new(ArmLength::One, arm, 0, Vec::new()));
+                .push(Arm::new(ArmLength::One, arm, Direction::East, Vec::new()));
             world.sim.spawn(Atom {
                 kind: AtomKind::Base,
                 pos: arm + DIRS[0],
@@ -619,7 +633,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             sim.glyphs.push(Some(Glyph::new(
                 GlyphKind::Output(sim::Tier::One),
                 ORIGIN,
-                0,
+                Direction::East,
             )));
             let recipe = Item::Machine(Machine::Arm(ArmLength::One))
                 .recipe()
@@ -653,8 +667,11 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
         }
         "resonator-sheet" => {
             let mut sim = Sim::empty();
-            sim.glyphs
-                .push(Some(Glyph::new(GlyphKind::Resonator, Hex::new(-3, 0), 0)));
+            sim.glyphs.push(Some(Glyph::new(
+                GlyphKind::Resonator,
+                Hex::new(-3, 0),
+                Direction::East,
+            )));
             let input = sim::fixture(Machine::Glyph(GlyphKind::Resonator)).sim;
             sim.place(&input, ORIGIN);
             sim.place(&input.replay(1), Hex::new(3, 0));
@@ -666,7 +683,8 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             let (cw, ccw) = (Rot(Spin::Cw), Rot(Spin::Ccw));
             let ember = Hex::new(5, 0);
             let mut sim = Sim::empty();
-            sim.glyphs.push(Some(Glyph::new(GlyphKind::Fuse, ember, 0)));
+            sim.glyphs
+                .push(Some(Glyph::new(GlyphKind::Fuse, ember, Direction::East)));
             let chain: Vec<usize> = (ember.q - sim::FUSE_LENGTH as i32 - 1..ember.q)
                 .rev()
                 .map(|q| {
@@ -690,14 +708,27 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                     pos,
                 });
             }
-            let mut push = vec![Grab, Move(1), Drop, Move(4)];
+            let mut push = vec![
+                Grab,
+                Move(Direction::SouthEast),
+                Drop,
+                Move(Direction::NorthWest),
+            ];
             push.resize(12, Wait);
-            sim.arms
-                .push(Arm::new(ArmLength::One, Hex::new(0, -1), 5, push));
+            sim.arms.push(Arm::new(
+                ArmLength::One,
+                Hex::new(0, -1),
+                Direction::NorthEast,
+                push,
+            ));
             let mut feed = vec![Wait, Wait, Grab, cw, Drop, ccw, ccw, Grab, cw, Drop];
             feed.resize(64, Wait);
-            sim.arms
-                .push(Arm::new(ArmLength::One, cradle - DIRS[4], 4, feed));
+            sim.arms.push(Arm::new(
+                ArmLength::One,
+                cradle - DIRS[4],
+                Direction::NorthWest,
+                feed,
+            ));
             world.sim = sim;
         }
         "converters" => {
@@ -718,7 +749,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
         }
         "rig" | "particles" => {
             let mut sim = Sim::empty();
-            let bonder = Glyph::new(GlyphKind::Bonder, Hex::new(-2, 0), 0);
+            let bonder = Glyph::new(GlyphKind::Bonder, Hex::new(-2, 0), Direction::East);
             sim.glyphs.push(Some(bonder));
             for pos in bonder.slots() {
                 sim.spawn(Atom {
@@ -728,13 +759,16 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             }
             let (applicator, _) = second_bond(&[]);
             sim.place(&applicator, Hex::new(3, 0));
-            sim.glyphs
-                .push(Some(Glyph::new(GlyphKind::Source, Hex::new(-5, 1), 0)));
+            sim.glyphs.push(Some(Glyph::new(
+                GlyphKind::Source,
+                Hex::new(-5, 1),
+                Direction::East,
+            )));
             if name == "particles" {
                 sim.arms.push(Arm::new(
                     ArmLength::One,
                     Hex::new(0, 3),
-                    0,
+                    Direction::East,
                     vec![Instr::Grab],
                 ));
             }
@@ -752,13 +786,13 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             let receiver = Arm::new(
                 ArmLength::One,
                 Hex::new(7, 0),
-                0,
+                Direction::East,
                 vec![Instr::Grab, Instr::Drop],
             );
             let mut giver = Arm::new(
                 ArmLength::One,
                 Hex::new(9, 0),
-                3,
+                Direction::West,
                 vec![Instr::Drop, Instr::Grab],
             );
             giver.holding = true;
@@ -785,14 +819,17 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             sim.glyphs.push(Some(Glyph::new(
                 GlyphKind::Converter(AtomKind::Amber),
                 Hex::new(-1, 1),
-                0,
+                Direction::East,
             )));
-            sim.glyphs
-                .push(Some(Glyph::new(GlyphKind::Resonator, Hex::new(1, 1), 0)));
+            sim.glyphs.push(Some(Glyph::new(
+                GlyphKind::Resonator,
+                Hex::new(1, 1),
+                Direction::East,
+            )));
             sim.glyphs.push(Some(Glyph::new(
                 GlyphKind::Converter(AtomKind::Cobalt),
                 Hex::new(4, 1),
-                0,
+                Direction::East,
             )));
             world.sim = sim;
             world.set_period(f32::INFINITY);
@@ -843,8 +880,10 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             let mut arm = Arm::new(
                 ArmLength::One,
                 Hex::new(-4, 0),
-                0,
-                [0, 0, 0, 2, 2, 3, 4, 4].map(Instr::Move).to_vec(),
+                Direction::East,
+                [0, 0, 0, 2, 2, 3, 4, 4]
+                    .map(|i| Instr::Move(Direction::ALL[i]))
+                    .to_vec(),
             );
             arm.holding = true;
             sim.spawn(Atom {
@@ -859,7 +898,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             sim.arms.push(Arm::new(
                 ArmLength::One,
                 Hex::new(1, -1),
-                4,
+                Direction::NorthWest,
                 vec![
                     Instr::Wait,
                     Instr::Wait,
@@ -884,11 +923,13 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             }
         }
         "arm-local-move-81" => {
-            let tape = [0, 0, 1, 2, 3, 3, 4, 5].map(Instr::Move).to_vec();
+            let tape = [0, 0, 1, 2, 3, 3, 4, 5]
+                .map(|i| Instr::Move(Direction::ALL[i]))
+                .to_vec();
             let mut blueprint = Sim::empty();
             blueprint
                 .arms
-                .push(Arm::new(ArmLength::One, ORIGIN, 0, tape));
+                .push(Arm::new(ArmLength::One, ORIGIN, Direction::East, tape));
             let mut rotated = blueprint.clone();
             edit::turn(&mut rotated, Spin::Cw);
             edit::turn(&mut rotated, Spin::Cw);
@@ -906,7 +947,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                     .into_iter()
                     .zip([Hex::new(-4, -3), Hex::new(-4, 0), Hex::new(-4, 3)])
             {
-                let arm = Arm::new(length, pivot, 0, tape.clone());
+                let arm = Arm::new(length, pivot, Direction::East, tape.clone());
                 sim.spawn(Atom {
                     kind: AtomKind::Base,
                     pos: arm.hand(),
@@ -954,11 +995,12 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             world
                 .sim
                 .glyphs
-                .push(Some(Glyph::new(GlyphKind::Bonder, from, 0)));
-            world
-                .sim
-                .glyphs
-                .push(Some(Glyph::new(GlyphKind::SecondBond, Hex::new(0, 3), 1)));
+                .push(Some(Glyph::new(GlyphKind::Bonder, from, Direction::East)));
+            world.sim.glyphs.push(Some(Glyph::new(
+                GlyphKind::SecondBond,
+                Hex::new(0, 3),
+                Direction::SouthEast,
+            )));
             script.push((20, Act::Press(from)));
             for step in 0..=120 {
                 let point = px(from).lerp(px(to), step as f32 / 120.0);
@@ -971,7 +1013,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             world
                 .sim
                 .glyphs
-                .push(Some(Glyph::new(GlyphKind::Bonder, ORIGIN, 0)));
+                .push(Some(Glyph::new(GlyphKind::Bonder, ORIGIN, Direction::East)));
             world.sim.spawn(Atom {
                 kind: AtomKind::Base,
                 pos: ORIGIN,
@@ -1002,7 +1044,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             world
                 .sim
                 .glyphs
-                .push(Some(Glyph::new(GlyphKind::Bonder, FOCUS, 0)));
+                .push(Some(Glyph::new(GlyphKind::Bonder, FOCUS, Direction::East)));
             world.pick(vec![Id::Glyph(0)]);
             for frame in [20, 32, 44, 56, 68, 80] {
                 script.extend(tap(frame, KeyD));
@@ -1015,7 +1057,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 sim.glyphs.push(Some(Glyph {
                     kind: GlyphKind::Output(sim::Tier::One),
                     at,
-                    dir: k,
+                    dir: Direction::ALL[k],
                     energy: sim::ActivationEnergy::default(),
                 }));
                 sim.place(&recipe.sim(), at - recipe.centre(1).unwrap());
@@ -1027,7 +1069,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             sim.arms.push(Arm::new(
                 ArmLength::One,
                 Hex::new(1, 0),
-                1,
+                Direction::SouthEast,
                 vec![Instr::Grab, Instr::Wait],
             ));
             world.sim = sim;
@@ -1051,10 +1093,9 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 })
                 .map(|(_, atom)| atom.unwrap().pos)
                 .unwrap();
-            let (dir, amber_at) = DIRS
-                .iter()
-                .enumerate()
-                .map(|(dir, step)| (dir, base + *step))
+            let (dir, amber_at) = Direction::ALL
+                .into_iter()
+                .map(|dir| (dir, base + dir.step()))
                 .find(|(_, at)| sim.atom_at(*at).is_none())
                 .unwrap();
             sim.place(&amber, amber_at);
@@ -1068,7 +1109,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 let mut arm = Arm::new(
                     ArmLength::One,
                     Hex::new(q, -1),
-                    2,
+                    Direction::SouthWest,
                     vec![Instr::Rot(Spin::Cw)],
                 );
                 arm.holding = true;
@@ -1082,7 +1123,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
         }
         "rotation" => {
             let mut sim = Sim::empty();
-            for (q, dir) in [(-4, 0), (4, 2)] {
+            for (q, dir) in [(-4, Direction::East), (4, Direction::SouthWest)] {
                 let pivot = Hex::new(q, 0);
                 let mut arm = Arm::new(ArmLength::One, pivot, dir, Vec::new());
                 arm.holding = true;
@@ -1141,32 +1182,48 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
         }
         "overlap" => {
             let mut sim = Sim::empty();
-            sim.glyphs
-                .push(Some(Glyph::new(GlyphKind::Bonder, Hex::new(-3, 0), 0)));
-            sim.glyphs
-                .push(Some(Glyph::new(GlyphKind::SecondBond, Hex::new(1, 0), 1)));
+            sim.glyphs.push(Some(Glyph::new(
+                GlyphKind::Bonder,
+                Hex::new(-3, 0),
+                Direction::East,
+            )));
+            sim.glyphs.push(Some(Glyph::new(
+                GlyphKind::SecondBond,
+                Hex::new(1, 0),
+                Direction::SouthEast,
+            )));
             world.sim = sim;
             script.extend(carry(30, &[(-3, 0), (-2, 0), (-1, 0), (0, 0)], None));
             script.extend(carry(96, &[(-3, 0), (-2, 0), (-1, 0)], None));
         }
         "base" => {
             let mut sim = Sim::empty();
-            sim.glyphs
-                .push(Some(Glyph::new(GlyphKind::Bonder, Hex::new(-2, 0), 0)));
-            sim.arms
-                .push(Arm::new(ArmLength::One, Hex::new(2, 0), 0, Vec::new()));
+            sim.glyphs.push(Some(Glyph::new(
+                GlyphKind::Bonder,
+                Hex::new(-2, 0),
+                Direction::East,
+            )));
+            sim.arms.push(Arm::new(
+                ArmLength::One,
+                Hex::new(2, 0),
+                Direction::East,
+                Vec::new(),
+            ));
             world.sim = sim;
             script.extend(carry(30, &[(2, 0), (1, 0), (0, 0), (-1, 0)], None));
             script.extend(carry(96, &[(2, 0), (1, 0), (0, 0)], None));
         }
         "refuse" => {
             let mut sim = Sim::empty();
-            sim.glyphs
-                .push(Some(Glyph::new(GlyphKind::Bonder, Hex::new(-2, 0), 0)));
+            sim.glyphs.push(Some(Glyph::new(
+                GlyphKind::Bonder,
+                Hex::new(-2, 0),
+                Direction::East,
+            )));
             sim.arms.push(Arm::new(
                 ArmLength::One,
                 Hex::new(1, 0),
-                0,
+                Direction::East,
                 vec![Instr::Grab],
             ));
             sim.receive(Item::Machine(Machine::Arm(ArmLength::One)));
@@ -1192,8 +1249,11 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             sim.place(&form.sim(), Hex::new(-4, 0) - centre);
             let centre_atom = sim.atom_at(Hex::new(-4, 0)).unwrap();
             sim.atoms[centre_atom].as_mut().unwrap().kind = AtomKind::Amber;
-            sim.glyphs
-                .push(Some(Glyph::new(GlyphKind::Reification, Hex::new(-4, 0), 0)));
+            sim.glyphs.push(Some(Glyph::new(
+                GlyphKind::Reification,
+                Hex::new(-4, 0),
+                Direction::East,
+            )));
             sim.receive(Item::Atom(AtomKind::Base));
             sim.receive(Item::Atom(AtomKind::Base));
             world.sim = sim;
@@ -1205,7 +1265,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             let mut arm = Arm::new(
                 ArmLength::One,
                 Hex::new(0, 0),
-                0,
+                Direction::East,
                 vec![
                     Instr::Rot(Spin::Ccw),
                     Instr::Pivot(Spin::Cw),
@@ -1235,13 +1295,13 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             sim.arms.push(Arm::new(
                 ArmLength::One,
                 Hex::new(0, 0),
-                0,
+                Direction::East,
                 vec![Instr::Grab, Instr::Rot(Spin::Cw)],
             ));
             sim.arms.push(Arm::new(
                 ArmLength::One,
                 Hex::new(2, -2),
-                4,
+                Direction::NorthWest,
                 vec![Instr::Grab, Instr::Wait],
             ));
             let a = sim.spawn(Atom {
@@ -1265,7 +1325,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             let mut eaten = Arm::new(
                 ArmLength::One,
                 Hex::new(0, -1),
-                0,
+                Direction::East,
                 vec![
                     Instr::Wait,
                     Instr::Wait,
@@ -1279,7 +1339,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             sim.arms.push(Arm::new(
                 ArmLength::One,
                 Hex::new(1, 0),
-                3,
+                Direction::West,
                 vec![Instr::Grab, Instr::Rot(Spin::Ccw), Instr::Drop, Instr::Wait],
             ));
             world.sim = sim;
@@ -1290,7 +1350,7 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             sim.glyphs.push(Some(Glyph::new(
                 GlyphKind::Output(sim::Tier::One),
                 Hex::new(2, -1),
-                0,
+                Direction::East,
             )));
             let a = sim.spawn(Atom {
                 kind: AtomKind::Base,
@@ -1305,7 +1365,12 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 b,
                 kind: BondKind::Double,
             });
-            let mut arm = Arm::new(ArmLength::One, Hex::new(0, -1), 0, vec![Instr::Wait]);
+            let mut arm = Arm::new(
+                ArmLength::One,
+                Hex::new(0, -1),
+                Direction::East,
+                vec![Instr::Wait],
+            );
             arm.holding = true;
             sim.arms.push(arm);
             world.sim = sim;
@@ -1317,13 +1382,18 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
                 kind: AtomKind::Base,
                 pos: Hex::new(3, -1),
             });
-            let mut closed = Arm::new(ArmLength::One, Hex::new(0, 0), 0, vec![Instr::Wait]);
+            let mut closed = Arm::new(
+                ArmLength::One,
+                Hex::new(0, 0),
+                Direction::East,
+                vec![Instr::Wait],
+            );
             closed.holding = true;
             sim.arms.push(closed);
             sim.arms.push(Arm::new(
                 ArmLength::One,
                 Hex::new(2, 0),
-                1,
+                Direction::SouthEast,
                 vec![
                     Instr::Grab,
                     Instr::Rot(Spin::Cw),
@@ -1343,13 +1413,13 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             sim.arms.push(Arm::new(
                 ArmLength::One,
                 Hex::new(0, 0),
-                0,
+                Direction::East,
                 vec![Instr::Grab, Instr::Wait, Instr::Rot(Spin::Cw), Instr::Wait],
             ));
             sim.arms.push(Arm::new(
                 ArmLength::One,
                 Hex::new(2, 0),
-                2,
+                Direction::SouthWest,
                 vec![Instr::Grab, Instr::Rot(Spin::Cw), Instr::Drop, Instr::Wait],
             ));
             world.sim = sim;
@@ -1364,13 +1434,13 @@ pub fn scene(name: &str, ticks: u64) -> (World, Frame, Vec<(u32, Act)>, u32) {
             let dropper = Arm::new(
                 ArmLength::One,
                 Hex::new(1, 0),
-                2,
+                Direction::SouthWest,
                 vec![Instr::Grab, Instr::Drop, Instr::Wait],
             );
             let grabber = Arm::new(
                 ArmLength::One,
                 Hex::new(1, -2),
-                5,
+                Direction::NorthEast,
                 vec![Instr::Wait, Instr::Grab, Instr::Wait],
             );
             let dropper_first = name == "dropfirst";

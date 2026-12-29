@@ -7,6 +7,7 @@ use crate::keys::KEYS;
 use bevy_math::Vec2;
 use std::ops::Add;
 use ziral_sim::form::Fragment;
+use ziral_sim::sim::Direction;
 use ziral_sim::sim::{
     self, Arm, ArmLength, Atom, AtomKind, Bond, BondKind, DIRS, Glyph, GlyphKind, Hex, Id, Instr,
     Item, Machine, ORIGIN, Short, Sim,
@@ -44,7 +45,7 @@ pub fn drag(w: &mut World, from: Hex, to: Hex) {
     w.edit().release(Some(to));
 }
 
-pub fn bonder(at: Hex, dir: usize) -> Glyph {
+pub fn bonder(at: Hex, dir: Direction) -> Glyph {
     Glyph {
         kind: GlyphKind::Bonder,
         at,
@@ -145,11 +146,11 @@ pub fn copied() -> (World, String) {
     let arm = Arm::new(
         ArmLength::One,
         Hex::new(3, 0),
-        0,
+        Direction::East,
         vec![Instr::Grab, Instr::Grab],
     );
-    let second = Glyph::new(GlyphKind::SecondBond, SECOND_AT, 0);
-    let mut w = lone(vec![bonder(ORIGIN, 0), second], vec![arm]);
+    let second = Glyph::new(GlyphKind::SecondBond, SECOND_AT, Direction::East);
+    let mut w = lone(vec![bonder(ORIGIN, Direction::East), second], vec![arm]);
     w.running = false;
     let ids = [Id::Glyph(0), Id::Glyph(1), Id::Arm(0)];
     w.pick(ids.to_vec());

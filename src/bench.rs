@@ -85,28 +85,28 @@ fn factory(sim: &mut Sim, at: Hex) {
     sim.glyphs.push(Some(Glyph::new(
         GlyphKind::Source,
         place(Hex::new(-1, 0)),
-        0,
+        Direction::East,
     )));
     sim.glyphs.push(Some(Glyph::new(
         GlyphKind::Converter(AtomKind::Cobalt),
         place(Hex::new(1, 0)),
-        0,
+        Direction::East,
     )));
     sim.glyphs.push(Some(Glyph::new(
         GlyphKind::Output(Tier::One),
         place(Hex::new(4, 3)),
-        0,
+        Direction::East,
     )));
     sim.arms.push(Arm::new(
         ArmLength::One,
         place(ORIGIN),
-        3,
+        Direction::West,
         vec![Grab, cw, cw, cw, Drop, ccw, ccw, ccw],
     ));
     sim.arms.push(Arm::new(
         ArmLength::Two,
         place(Hex::new(2, 3)),
-        2,
+        Direction::SouthWest,
         vec![Grab, ccw, ccw, Drop, cw, cw],
     ));
 }
@@ -115,7 +115,7 @@ fn carousel(
     sim: &mut Sim,
     (pivot, length, kinds, kind, spin): (Hex, ArmLength, [AtomKind; 2], BondKind, Spin),
 ) {
-    let mut arm = Arm::new(length, pivot, 0, vec![Instr::Rot(spin)]);
+    let mut arm = Arm::new(length, pivot, Direction::East, vec![Instr::Rot(spin)]);
     let hand = arm.hand();
     let a = sim.spawn(Atom {
         kind: kinds[0],
@@ -139,7 +139,7 @@ pub fn world() -> Sim {
         carousel(&mut sim, spec);
     }
     for (kind, at) in GLYPHS {
-        sim.glyphs.push(Some(Glyph::new(kind, at, 0)));
+        sim.glyphs.push(Some(Glyph::new(kind, at, Direction::East)));
     }
     for at in PORTALS {
         let mut portal = Portal::new(at);

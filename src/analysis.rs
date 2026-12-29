@@ -310,6 +310,7 @@ pub(super) fn summarize(record: &Record) -> Value {
 mod tests {
     use super::*;
     use crate::{Game as World, Refused, session::Session, sim};
+    use ziral_sim::sim::Direction;
 
     #[test]
     fn analysis_requires_one_record_path() {
@@ -499,9 +500,12 @@ mod tests {
                 < 0.00001
         );
         let mut initial = sim::Sim::empty();
-        initial
-            .arms
-            .push(Arm::new(ArmLength::One, sim::ORIGIN, 0, vec![Instr::Grab]));
+        initial.arms.push(Arm::new(
+            ArmLength::One,
+            sim::ORIGIN,
+            Direction::East,
+            vec![Instr::Grab],
+        ));
         let mut world = World::new(initial);
         let mut session = Session::new(&world.state());
         for _ in 0..5 {
@@ -514,9 +518,12 @@ mod tests {
         assert_eq!(result["steps_around_stalls"].as_array().unwrap().len(), 1);
         assert_eq!(result["steps_around_stalls"][0]["steps"], 0);
         let mut initial = sim::Sim::empty();
-        initial
-            .arms
-            .push(Arm::new(ArmLength::One, sim::ORIGIN, 0, Vec::new()));
+        initial.arms.push(Arm::new(
+            ArmLength::One,
+            sim::ORIGIN,
+            Direction::East,
+            Vec::new(),
+        ));
         let mut world = World::new(sim::start());
         world.overworld.sim.receive(sim::Item::Token(Instr::Grab));
         world.overworld.sim.portals[0].as_mut().unwrap().sim = initial;
@@ -549,12 +556,18 @@ mod tests {
         use sim::{Arm, ArmLength, Hex, Instr};
         let mut initial = sim::Sim::empty();
         initial.fill_inventory();
-        initial
-            .arms
-            .push(Arm::new(ArmLength::One, sim::ORIGIN, 0, Vec::new()));
-        initial
-            .arms
-            .push(Arm::new(ArmLength::One, Hex::new(5, 0), 0, Vec::new()));
+        initial.arms.push(Arm::new(
+            ArmLength::One,
+            sim::ORIGIN,
+            Direction::East,
+            Vec::new(),
+        ));
+        initial.arms.push(Arm::new(
+            ArmLength::One,
+            Hex::new(5, 0),
+            Direction::East,
+            Vec::new(),
+        ));
         let mut world = World::new(initial);
         let mut session = Session::new(&world.state());
         let grab = ziral_editor::keys::KEYS
