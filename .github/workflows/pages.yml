@@ -23,9 +23,28 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.121
-      - uses: Swatinem/rust-cache@v2
+      - id: inputs
+        run: |
+          echo "rust=$(rustc -Vv | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "vendor=$(git rev-parse HEAD:vendor)" >> "$GITHUB_OUTPUT"
+          # Cargo checks path dependencies by timestamp. Use the same epoch on
+          # cold and warm builds. The exact key covers the entire vendor tree.
+          git ls-files -z vendor | xargs -0 touch -d @1
+      # Keep path dependencies alongside the registry dependencies they feed.
+      - uses: actions/cache@v4
         with:
-          key: wasm
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target/release
+            target/wasm32-unknown-unknown/release
+            !target/wasm32-unknown-unknown/release/**/*.wasm
+          key: game-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.rust }}-${{ steps.inputs.outputs.vendor }}-${{ hashFiles('.cargo/config.toml', 'Cargo.lock', 'Cargo.toml', '*/Cargo.toml') }}
+      # Transport has its own workspace, lockfile and target directory.
+      - uses: actions/cache@v4
+        with:
+          path: web/transport/target
+          key: transport-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.rust }}-${{ hashFiles('.cargo/config.toml', 'web/transport/Cargo.lock', 'web/transport/Cargo.toml') }}
       - run: |
           curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_131/binaryen-version_131-x86_64-linux.tar.gz -o binaryen.tar.gz
           echo 'b5bf1f0eaf17c63ee588ff7a5954dc8f6ce2c26989051c66f24dfe9ece3e46db  binaryen.tar.gz' | sha256sum -c -
