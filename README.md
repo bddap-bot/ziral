@@ -8,6 +8,8 @@ Toy 1 runs at https://bddap-bot.github.io/ziral/ and natively with `nix-shell --
 
 Run `nix-shell --run 'cargo run'` and leave the window open. Native debug play checks the two shaders in `world/src`, the PNGs used by the game, `src/zoom.txt` and `src/controls.toml` every 100 ms. Set a positive multiplier in the zoom file to set the current and starting magnification. For native debug play only, set `pan_speed` to a positive drag multiplier and `hover_seconds` to the delay before a stationary pointer opens a card. Rust changes still require a restart. Release builds, the browser and scripted shots use the embedded assets.
 
+For local browser edits run `nix-shell --run './web/build.sh --dev'` and serve `web/dev` over HTTP. This skips Binaryen. Use the default build for frame measurements and deployment.
+
 Run `nix-shell --run ./web/build.sh` to refresh `web/dist`. The build regenerates the browser bindings and keeps the two most recently used optimized game modules in the Cargo target directory. A page edit can reuse a matching module. Changes to the module, optimizer or build script require optimization again.
 
 Every workspace crate denies Clippy's `all` group, undocumented unsafe blocks and lint allowances without a reason; `sim` and `editor` forbid unsafe code.
