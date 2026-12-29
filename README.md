@@ -4,7 +4,7 @@ A Bevy game. Design in progress: see DESIGN.md.
 
 Toy 1 runs at https://bddap-bot.github.io/ziral/ and natively with `nix-shell --run 'cargo run'`.
 
-The game is three crates. `sim` is the deterministic simulation and compound forms. `editor` is what the player is doing: selection, dragging, tapes, portals, cards and the recorded inputs that replay them. The root crate draws, plays sound and stores saves. Test an edit to the first two without building the renderer: `nix-shell --run 'cargo test -p ziral-sim -p ziral-editor'`. Play it with `nix-shell --run 'cargo run'`. Code, shaders, textures and tuning constants are compiled in, so a change needs a rebuild and restart.
+The game has three crates. `sim` owns the deterministic simulation and compound forms. `editor` turns gestures into replayable inputs and manages selection, dragging, tapes, portals and cards. The root crate draws, plays sound and stores saves. Run `nix-shell --run 'cargo test -p ziral-sim -p ziral-editor'` to test the first two without building the renderer. For pointer changes alone use `nix-shell --run 'cargo test -p ziral-editor gesture::'`. Code, shaders, textures and tuning constants are compiled in, so a change needs a rebuild and restart.
 
 Every workspace crate denies Clippy's `all` group, undocumented unsafe blocks and lint allowances without a reason; `sim` and `editor` forbid unsafe code.
 

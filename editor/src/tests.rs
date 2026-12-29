@@ -249,7 +249,7 @@ fn portal_placement_move_save_and_entry_preserve_its_interior() {
         .spawn(atom);
     game.prev = game.sim().clone();
     game.press(Vec2::ZERO, px(at));
-    game.begin_drag();
+    Input::Drag.apply(&mut game);
     game.release(Some(ORIGIN));
     assert_eq!(game.sim().portals[0].as_ref().unwrap().at, ORIGIN);
     let save = save::encode(&game.state(), "test");
@@ -280,7 +280,7 @@ fn placed_portals_focus_and_delete_through_the_shared_grammar() {
             game.press(Vec2::ZERO, px(at));
             assert_eq!(game.focus, Some(Focus::Pick(vec![Id::Portal(0)])));
             if held {
-                game.begin_drag();
+                Input::Drag.apply(&mut game);
             }
             game.key(KeyCode::KeyZ, false);
             game.release(Some(at));
@@ -1018,11 +1018,11 @@ fn an_edge_grab_pins_the_whole_pick_through_zoom_motion_and_interrupted_turns() 
                 let grab = px(glyph.slots().nth(slot).unwrap()) + Vec2::new(HEX * 0.7, 0.0);
                 let screen = viewport.screen(grab);
                 let original = held_poses(&w.sim, Vec2::ZERO);
-                w.press(screen, viewport.world(screen));
+                let mut gesture = w.press(screen, viewport.world(screen));
                 for delta in [Vec2::new(DRAG_PX * 2.0, 0.0), Vec2::new(47.0, -31.0)] {
                     let pointer = viewport.world(screen + delta);
                     w.pointer = Some(pointer);
-                    w.drag(screen + delta);
+                    w.drag(&mut gesture, screen + delta);
                     let poses = w.facing_poses(TurnTarget::Held, pointer);
                     assert_eq!(poses.len(), original.len());
                     for (pose, before) in poses.iter().zip(&original) {
@@ -1065,7 +1065,7 @@ fn a_machine_drag_across_three_cells_draws_one_sprite_at_each_raw_pointer_positi
     let from = Hex::new(-1, 0);
     let mut w = lone(vec![bonder(from, 0)], vec![]);
     w.running = false;
-    w.press(px(from), px(from));
+    let mut gesture = w.press(px(from), px(from));
     let points = [
         px(from) + Vec2::new(DRAG_PX * 2.0, 0.0),
         px(from).lerp(px(Hex::new(0, 0)), 0.5),
@@ -1074,7 +1074,7 @@ fn a_machine_drag_across_three_cells_draws_one_sprite_at_each_raw_pointer_positi
     ];
     for pointer in points {
         w.pointer = Some(pointer);
-        w.drag(pointer);
+        w.drag(&mut gesture, pointer);
         let Some(Focus::Hold { set, .. }) = &w.focus else {
             panic!("the machine is not held")
         };
@@ -1090,10 +1090,10 @@ fn a_machine_drag_across_three_cells_draws_one_sprite_at_each_raw_pointer_positi
 fn the_origin_cell_draws_no_machine_while_its_machine_is_held() {
     let mut w = lone(vec![bonder(ORIGIN, 0)], vec![]);
     w.running = false;
-    w.press(px(ORIGIN), px(ORIGIN));
+    let mut gesture = w.press(px(ORIGIN), px(ORIGIN));
     let pointer = px(Hex::new(2, 0)) + Vec2::new(7.0, 3.0);
     w.pointer = Some(pointer);
-    w.drag(pointer);
+    w.drag(&mut gesture, pointer);
     assert_eq!(w.shown().glyphs, [None]);
     let Some(Focus::Hold { set, .. }) = &w.focus else {
         panic!("the machine is not held")
@@ -1109,10 +1109,10 @@ fn a_refused_machine_drop_restores_the_world_byte_for_byte() {
     let mut w = lone(vec![mover, other], vec![]);
     w.running = false;
     let before = w.sim.clone();
-    w.press(px(ORIGIN), px(ORIGIN));
+    let mut gesture = w.press(px(ORIGIN), px(ORIGIN));
     let pointer = px(Hex::new(1, 0)) + Vec2::new(8.0, 2.0);
     w.pointer = Some(pointer);
-    w.drag(pointer);
+    w.drag(&mut gesture, pointer);
     assert_ne!(w.sim, before);
     w.release(Some(Hex::new(1, 0)));
     assert_eq!(w.sim, before);
@@ -1145,8 +1145,8 @@ fn turning_while_held_keeps_the_grabbed_slot_under_the_cursor() {
     let bonder = bonder(Hex::new(3, -2), 4);
     let mut w = lone(vec![bonder], vec![]);
     let slot = bonder.slots().nth(1).unwrap();
-    w.press(px(slot), px(slot));
-    w.drag(px(slot) + Vec2::new(DRAG_PX * 2.0, 0.0));
+    let mut gesture = w.press(px(slot), px(slot));
+    w.drag(&mut gesture, px(slot) + Vec2::new(DRAG_PX * 2.0, 0.0));
     w.key(KeyCode::KeyA, false);
     w.key(KeyCode::KeyA, false);
     w.key(KeyCode::KeyD, false);
@@ -1178,10 +1178,10 @@ fn a_held_machine_turn_changes_its_state_before_its_sprite_finishes_sweeping() {
     let mut w = lone(vec![bonder(ORIGIN, 0)], vec![]);
     w.running = false;
     w.since = w.period * 0.4;
-    w.press(px(ORIGIN), px(ORIGIN));
+    let mut gesture = w.press(px(ORIGIN), px(ORIGIN));
     let pointer = px(ORIGIN) + Vec2::new(DRAG_PX * 2.0, 0.0);
     w.pointer = Some(pointer);
-    w.drag(pointer);
+    w.drag(&mut gesture, pointer);
     assert!(w.has_rollback());
     w.key(KeyCode::KeyD, false);
     assert!((w.board_phase() - 0.4).abs() < 1e-5);
@@ -1321,10 +1321,10 @@ fn an_atom_body_and_the_rest_of_its_machine_cell_pick_the_same_targets_the_hover
             let hovered = hit(&w, centre).unwrap();
             assert!(matches!(hovered, Id::Atom(_)));
             assert_eq!(w.anchor(hovered), ORIGIN);
-            w.press(centre, centre);
+            let mut gesture = w.press(centre, centre);
             assert!(w.picks(hovered));
             assert!(matches!(w.down, Some(Press::Atom { id, .. }) if Id::Atom(id) == hovered));
-            w.drag(centre + Vec2::new(DRAG_PX * 2.0, 0.0));
+            w.drag(&mut gesture, centre + Vec2::new(DRAG_PX * 2.0, 0.0));
             assert!(matches!(
                 &w.focus,
                 Some(Focus::Hold {
@@ -1339,10 +1339,10 @@ fn an_atom_body_and_the_rest_of_its_machine_cell_pick_the_same_targets_the_hover
             let hovered = hit(&w, corner).unwrap();
             assert!(matches!(hovered, Id::Glyph(_)));
             assert_eq!(w.anchor(hovered), ORIGIN);
-            w.press(corner, corner);
+            let mut gesture = w.press(corner, corner);
             assert!(w.picks(hovered));
             assert!(matches!(w.down, Some(Press::Cell { .. })));
-            w.drag(corner + Vec2::new(DRAG_PX * 2.0, 0.0));
+            w.drag(&mut gesture, corner + Vec2::new(DRAG_PX * 2.0, 0.0));
             assert!(matches!(
                 w.focus,
                 Some(Focus::Hold {
@@ -1422,8 +1422,8 @@ fn a_moving_atoms_drawn_body_wins_over_the_machine_beneath_it() {
         hit(&w, px(DIRS[0])),
         Some(Id::Arm(_) | Id::Glyph(_))
     ));
-    w.press(drawn, drawn);
-    w.drag(drawn + Vec2::new(DRAG_PX * 2.0, 0.0));
+    let mut gesture = w.press(drawn, drawn);
+    w.drag(&mut gesture, drawn + Vec2::new(DRAG_PX * 2.0, 0.0));
     let grabbed = [Some(Atom {
         kind: AtomKind::Base,
         pos: ORIGIN,
@@ -1436,7 +1436,7 @@ fn a_moving_atoms_drawn_body_wins_over_the_machine_beneath_it() {
 #[test]
 fn consuming_a_pressed_atom_cancels_the_drag_before_its_slot_is_reused() {
     let mut w = World::new(fixture(Machine::Glyph(GlyphKind::Converter(AtomKind::Amber))).sim);
-    w.press(px(ORIGIN), px(ORIGIN));
+    let mut gesture = w.press(px(ORIGIN), px(ORIGIN));
     assert!(matches!(w.down, Some(Press::Atom { id: 0, .. })));
     w.step();
     assert_eq!(
@@ -1446,7 +1446,7 @@ fn consuming_a_pressed_atom_cancels_the_drag_before_its_slot_is_reused() {
             pos: ORIGIN,
         })
     );
-    w.drag(px(ORIGIN) + Vec2::new(DRAG_PX * 2.0, 0.0));
+    w.drag(&mut gesture, px(ORIGIN) + Vec2::new(DRAG_PX * 2.0, 0.0));
     assert!(w.down.is_none());
     assert!(!matches!(w.focus, Some(Focus::Hold { .. })));
 }
@@ -1491,8 +1491,8 @@ fn a_click_on_a_body_cell_focuses_the_machine_without_moving_it() {
     let bonder = bonder(Hex::new(2, 2), 1);
     let mut w = lone(vec![bonder], vec![]);
     let slot = bonder.slots().nth(1).unwrap();
-    w.press(px(slot), px(slot));
-    w.drag(px(slot) + Vec2::new(DRAG_PX / 2.0, 0.0));
+    let mut gesture = w.press(px(slot), px(slot));
+    w.drag(&mut gesture, px(slot) + Vec2::new(DRAG_PX / 2.0, 0.0));
     w.release(Some(slot));
     assert_eq!(w.focus, picked(&[Id::Glyph(0)]));
     assert_eq!(w.sim.glyphs, vec![Some(bonder)]);
@@ -1572,16 +1572,16 @@ fn a_press_on_an_unselected_arm_focuses_it_alone_and_a_press_on_the_ground_start
     let mut w = cluster();
     w.pick(INSIDE.to_vec());
     let lone_arm = w.sim.arms[1].pivot;
-    w.press(px(lone_arm), px(lone_arm));
+    let mut gesture = w.press(px(lone_arm), px(lone_arm));
     assert_eq!(w.focus, Some(Focus::Tape { arm: 1, cursor: 0 }));
-    w.drag(px(lone_arm) + Vec2::new(DRAG_PX * 2.0, 0.0));
+    w.drag(&mut gesture, px(lone_arm) + Vec2::new(DRAG_PX * 2.0, 0.0));
     assert!(
         matches!(&w.focus, Some(Focus::Hold { set, back: Back::Pick { pick, .. }, .. }) if set.arms.len() == 1 && *pick == [Id::Arm(1)])
     );
     w.release(None);
     w.pick(INSIDE.to_vec());
-    w.press(px(CORNER_A), px(CORNER_A));
-    w.drag(px(CORNER_A) + Vec2::new(DRAG_PX * 2.0, 0.0));
+    let mut gesture = w.press(px(CORNER_A), px(CORNER_A));
+    w.drag(&mut gesture, px(CORNER_A) + Vec2::new(DRAG_PX * 2.0, 0.0));
     assert!(matches!(w.down, Some(Press::Marquee { .. })));
     assert!(!matches!(w.focus, Some(Focus::Hold { .. })));
 }
@@ -1596,8 +1596,8 @@ fn a_rotated_array_keeps_every_pairwise_offset_up_to_rotation_and_advances_every
     w.pick(INSIDE.to_vec());
     let before = offsets(&w, &INSIDE);
     let grab = ORIGIN;
-    w.press(px(grab), px(grab));
-    w.drag(px(grab) + Vec2::new(DRAG_PX * 2.0, 0.0));
+    let mut gesture = w.press(px(grab), px(grab));
+    w.drag(&mut gesture, px(grab) + Vec2::new(DRAG_PX * 2.0, 0.0));
     w.key(KeyCode::KeyD, false);
     w.key(KeyCode::KeyD, false);
     let to = Hex::new(4, -3);
@@ -1679,8 +1679,8 @@ fn escape_while_holding_puts_the_set_back_untouched() {
     w.pointer = Some(px(Hex::new(5, 5)));
     w.pick(INSIDE.to_vec());
     let before = w.sim.clone();
-    w.press(px(ORIGIN), px(ORIGIN));
-    w.drag(px(ORIGIN) + Vec2::new(DRAG_PX * 2.0, 0.0));
+    let mut gesture = w.press(px(ORIGIN), px(ORIGIN));
+    w.drag(&mut gesture, px(ORIGIN) + Vec2::new(DRAG_PX * 2.0, 0.0));
     w.key(KeyCode::KeyD, false);
     w.key(KeyCode::Escape, false);
     assert_eq!(w.sim, before);
@@ -1975,9 +1975,9 @@ fn a_copied_arm_keeps_its_counter_but_not_transient_running_state() {
 #[test]
 fn a_press_whose_selection_was_cleared_before_the_drag_lifts_nothing() {
     let mut w = cluster();
-    w.press(px(ORIGIN), px(ORIGIN));
+    let mut gesture = w.press(px(ORIGIN), px(ORIGIN));
     w.key(KeyCode::Escape, false);
-    w.drag(px(ORIGIN) + Vec2::new(DRAG_PX * 2.0, 0.0));
+    w.drag(&mut gesture, px(ORIGIN) + Vec2::new(DRAG_PX * 2.0, 0.0));
     assert_eq!(w.focus, None);
     assert_eq!(w.down, None);
 }
@@ -2108,9 +2108,9 @@ fn a_drag_from_an_atom_takes_its_whole_compound_off_the_grid_and_a_drag_from_the
     w.release(None);
     assert_eq!(w.focus, picked(&[Id::Atom(1)]));
     let beside = px(DIRS[0]) + Vec2::new(ATOM_RADIUS + 4.0, 0.0);
-    w.press(beside, beside);
+    let mut gesture = w.press(beside, beside);
     assert_eq!(w.focus, picked(&[Id::Glyph(0)]));
-    w.drag(beside + Vec2::new(DRAG_PX * 2.0, 0.0));
+    w.drag(&mut gesture, beside + Vec2::new(DRAG_PX * 2.0, 0.0));
     assert!(matches!(held(&w).2, Back::Pick { pick, .. } if pick == [Id::Glyph(0)]));
     assert_eq!(atoms(&w).len(), 3);
     w.release(None);
@@ -2283,7 +2283,7 @@ fn a_pick_of_machines_and_atoms_lifts_carries_turns_and_lands_as_one_from_either
         w.prev = w.sim.clone();
         let pick = vec![Id::Glyph(0), Id::Arm(0), Id::Atom(a)];
         w.pick(pick.clone());
-        w.press(px(grab), px(grab));
+        let mut gesture = w.press(px(grab), px(grab));
         let points = [
             px(grab) + Vec2::new(DRAG_PX * 2.0, 0.0),
             px(grab).lerp(px(Hex::new(-3, 4)), 0.4),
@@ -2291,7 +2291,7 @@ fn a_pick_of_machines_and_atoms_lifts_carries_turns_and_lands_as_one_from_either
         ];
         for pointer in points {
             w.pointer = Some(pointer);
-            w.drag(pointer);
+            w.drag(&mut gesture, pointer);
             assert_eq!(carried_as_one(&w, pointer), 0.0);
         }
         let Some(Focus::Hold { set, .. }) = &w.focus else {
@@ -2714,15 +2714,15 @@ fn a_marquee_over_one_atom_of_a_compound_copies_the_whole_compound_and_the_machi
         .1;
     let corner = px(Hex::new(0, 0));
     let from = px(Hex::new(-1, 0));
-    w.press(from, from);
-    w.drag(corner + Vec2::splat(1.0));
+    let mut gesture = w.press(from, from);
+    w.drag(&mut gesture, corner + Vec2::splat(1.0));
     w.pointer = Some(corner + Vec2::splat(1.0));
     w.release(Some(Hex::new(0, 0)));
     assert_eq!(w.focus, picked(&[Id::Atom(first)]));
     assert_eq!(w.copy(&[Id::Atom(first)]).as_deref(), Some(text));
     let (lo, hi) = (px(Hex::new(-7, 0)), px(Hex::new(5, 5)));
-    w.press(lo, lo);
-    w.drag(hi);
+    let mut gesture = w.press(lo, lo);
+    w.drag(&mut gesture, hi);
     w.pointer = Some(hi);
     w.release(Some(Hex::new(5, 5)));
     let ids = w.focus.as_ref().unwrap().picked();
@@ -2914,7 +2914,7 @@ fn a_left_drag_from_a_zero_count_palette_row_keeps_the_sim_and_pins_its_card_at_
     let item = Item::from(Machine::Glyph(GlyphKind::Bonder));
     let mut world = Game::new(Sim::empty());
     let before = world.sim().clone();
-    let drop = Vec2::new(640.0, 240.0);
+    let destination = Vec2::new(640.0, 240.0);
     let viewport = Viewport {
         cam: Vec2::new(80.0, -30.0),
         size: Vec2::new(1280.0, 720.0),
@@ -2934,11 +2934,12 @@ fn a_left_drag_from_a_zero_count_palette_row_keeps_the_sim_and_pins_its_card_at_
             ..
         })
     ));
-    world.end_card_drag(Some(drop), &viewport);
+    Input::MoveCard(viewport.world(destination)).apply(&mut world);
+    Input::EndCard(false).apply(&mut world);
     assert_eq!(world.sim(), &before);
     assert_eq!(world.pinned.len(), 1);
     assert_eq!(world.pinned[0].item, item);
-    assert_eq!(world.pinned[0].anchor, viewport.world(drop));
+    assert_eq!(world.pinned[0].anchor, viewport.world(destination));
 }
 
 #[test]
@@ -2973,7 +2974,7 @@ fn a_left_drag_from_a_one_count_palette_row_lifts_the_item_and_pins_nothing() {
 fn a_dragged_cards_anchor_is_the_world_point_under_the_drop_and_the_wheel_changes_only_its_world_scale()
  {
     let item = Machine::Glyph(GlyphKind::Bonder).into();
-    let mut world = World::new(Sim::empty());
+    let mut world = Game::new(Sim::empty());
     world.pin_world(item, Vec2::splat(20.0));
     let viewport = Viewport {
         cam: Vec2::new(80.0, -30.0),
@@ -2983,14 +2984,37 @@ fn a_dragged_cards_anchor_is_the_world_point_under_the_drop_and_the_wheel_change
     let id = world.pinned[0].id;
     let press = viewport.screen(world.pinned[0].anchor) + Vec2::splat(10.0);
     let anchor = world.pinned[0].anchor;
-    world.card_press(id, press, MouseButton::Left);
-    world.end_card_drag(Some(press), &viewport);
+    use crate::gesture::{Gestures, Surface};
+    use bevy_input::ButtonInput;
+    let mut gestures = Gestures::default();
+    let mut buttons = ButtonInput::default();
+    let mut frame = |world: &mut Game, cursor, pressed| {
+        buttons.clear();
+        if pressed {
+            buttons.press(MouseButton::Left);
+        } else {
+            buttons.release(MouseButton::Left);
+        }
+        gestures.update(
+            world,
+            &buttons,
+            Some(cursor),
+            &viewport,
+            Surface {
+                card: Some(id),
+                ..Default::default()
+            },
+            |game, input| input.apply(game),
+        );
+    };
+    frame(&mut world, press, true);
+    frame(&mut world, press, false);
     assert_eq!(world.pinned[0].anchor, anchor);
-    world.card_press(id, press, MouseButton::Left);
-    let drop = Vec2::new(310.0, 170.0);
-    world.card_drag(drop - Vec2::splat(20.0), &viewport);
-    world.end_card_drag(Some(drop), &viewport);
-    assert_eq!(world.pinned[0].anchor, viewport.world(drop));
+    frame(&mut world, press, true);
+    let destination = Vec2::new(310.0, 170.0);
+    frame(&mut world, destination - Vec2::splat(20.0), true);
+    frame(&mut world, destination, false);
+    assert_eq!(world.pinned[0].anchor, viewport.world(destination));
     let anchor = world.pinned[0].anchor;
     let base = card_size(item);
     let mut board = viewport.clone();
@@ -3000,7 +3024,12 @@ fn a_dragged_cards_anchor_is_the_world_point_under_the_drop_and_the_wheel_change
         offset: Vec2::ZERO,
         back: Back::Inventory,
     });
-    let card = world.resize_card(viewport.screen(anchor), 2.0, &viewport);
+    let resize = |game: &mut Game, cursor, notches, viewport: &Viewport| {
+        Gestures::resize_card(game, cursor, notches, viewport)
+            .map(|input| input.apply(game))
+            .is_some()
+    };
+    let card = resize(&mut world, viewport.screen(anchor), 2.0, &viewport);
     assert!(card);
     assert_eq!(board.scale, 1.25);
     assert!(matches!(world.focus, Some(Focus::Hold { .. })));
@@ -3008,17 +3037,17 @@ fn a_dragged_cards_anchor_is_the_world_point_under_the_drop_and_the_wheel_change
     assert!((world.pinned[0].scale - grown).abs() < 1e-5);
     assert_eq!(card_size(item) * world.pinned[0].scale, base * grown);
     assert_eq!(world.pinned[0].anchor, anchor);
-    let card = world.resize_card(viewport.screen(anchor), -2.0, &viewport);
+    let card = resize(&mut world, viewport.screen(anchor), -2.0, &viewport);
     assert!(card);
     assert_eq!(board.scale, 1.25);
     assert!((world.pinned[0].scale - 1.0).abs() < 1e-5);
-    let card = world.resize_card(Vec2::new(1200.0, 40.0), 2.0, &viewport);
+    let card = resize(&mut world, Vec2::new(1200.0, 40.0), 2.0, &viewport);
     assert!(!card);
     board.scroll(Vec2::new(1200.0, 40.0), 2.0);
     assert!((board.scale - zoomed(1.25, -2.0)).abs() < 1e-5);
     assert!((world.pinned[0].scale - 1.0).abs() < 1e-5);
     board.scale = 0.05;
-    assert!(world.resize_card(board.screen(anchor), 1.0, &board));
+    assert!(resize(&mut world, board.screen(anchor), 1.0, &board));
     assert!(world.pinned[0].scale > 1.0);
 }
 
@@ -3179,8 +3208,8 @@ fn an_arm_covered_by_an_atom_gives_its_body_to_the_atom_and_the_rest_of_its_cell
     w.press(beside, beside);
     w.release(Some(ORIGIN));
     assert_eq!(w.focus, Some(Focus::Tape { arm: 0, cursor: 0 }));
-    w.press(beside, beside);
-    w.drag(beside + Vec2::new(DRAG_PX * 2.0, 0.0));
+    let mut gesture = w.press(beside, beside);
+    w.drag(&mut gesture, beside + Vec2::new(DRAG_PX * 2.0, 0.0));
     assert!(matches!(held(&w).2, Back::Pick { pick, .. } if pick == [Id::Arm(0)]));
     assert_eq!(atoms(&w).len(), 2);
 }
@@ -3234,8 +3263,8 @@ fn the_hand_never_picks_lifts_or_deletes_a_source() {
     assert_eq!(atoms(&w), vec![source.add(DIRS[0])]);
     let far = Vec2::splat(1000.0);
     w.pointer = Some(far);
-    w.press(-far, -far);
-    w.drag(far);
+    let mut gesture = w.press(-far, -far);
+    w.drag(&mut gesture, far);
     w.release(Some(hex_at(far)));
     assert_eq!(w.focus, picked(&[Id::Glyph(1), Id::Glyph(2), Id::Atom(0)]));
     w.key(KeyCode::KeyZ, false);

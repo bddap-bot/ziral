@@ -2,12 +2,11 @@
 
 use crate::card::Play;
 use crate::cue::{Action, ActionCue};
-use crate::edit::{CardDrag, Editor, Pinned, Pose, TurnTarget, Viewer};
+use crate::edit::{Editor, Pinned, Pose, TurnTarget, Viewer};
 use crate::geometry::{HEX, Viewport, aperture, hex_at, px, zoomed};
 use crate::motion::Frame;
 use bevy_ecs::resource::Resource;
 use bevy_input::keyboard::KeyCode;
-use bevy_input::mouse::MouseButton;
 use bevy_math::Vec2;
 use ziral_sim::sim::{self, Hex, Id, Item, Sim};
 
@@ -392,32 +391,8 @@ pub trait WorldAccess: std::ops::DerefMut<Target = Viewer> + Sized {
         self.edit().pin_world(item, anchor)
     }
 
-    fn pin_at(&mut self, item: Item, at: Vec2, button: MouseButton) {
-        self.edit().pin_at(item, at, button)
-    }
-
-    fn card_press(&mut self, id: u64, pointer: Vec2, button: MouseButton) {
-        self.edit().card_press(id, pointer, button)
-    }
-
-    fn card_drag(&mut self, pointer: Vec2, viewport: &Viewport) {
-        self.edit().card_drag(pointer, viewport)
-    }
-
-    fn move_card(&mut self, anchor: Vec2) {
-        self.edit().move_card(anchor)
-    }
-
-    fn end_card_drag(&mut self, pointer: Option<Vec2>, viewport: &Viewport) -> Option<CardDrag> {
-        self.edit().end_card_drag(pointer, viewport)
-    }
-
     fn card_at(&self, pointer: Vec2, viewport: &Viewport) -> Option<u64> {
         self.view().card_at(pointer, viewport)
-    }
-
-    fn resize_card(&mut self, pointer: Vec2, notches: f32, viewport: &Viewport) -> bool {
-        self.edit().resize_card(pointer, notches, viewport)
     }
 
     fn unpin(&mut self, id: u64) {
@@ -534,22 +509,6 @@ pub trait WorldAccess: std::ops::DerefMut<Target = Viewer> + Sized {
 
     fn lift(&mut self, set: Sim) {
         self.edit().lift(set)
-    }
-
-    fn press(&mut self, screen: Vec2, point: Vec2) {
-        self.edit().press(screen, point)
-    }
-
-    fn press_target(&mut self, screen: Vec2, point: Vec2, target: Option<Id>) {
-        self.edit().press_target(screen, point, target)
-    }
-
-    fn drag(&mut self, screen: Vec2) {
-        self.edit().drag(screen)
-    }
-
-    fn begin_drag(&mut self) {
-        self.edit().begin_drag()
     }
 
     fn release(&mut self, at: Option<Hex>) {

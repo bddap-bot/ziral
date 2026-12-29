@@ -70,8 +70,8 @@ impl Input {
                 world.pointer = p.world;
                 world.over_ui = p.panel;
             }
-            Self::Press { point, target } => world.press_target(Vec2::ZERO, *point, *target),
-            Self::Drag => world.begin_drag(),
+            Self::Press { point, target } => world.edit().press_target(*point, *target),
+            Self::Drag => world.edit().begin_drag(),
             Self::Release(cell) => world.release(*cell),
             Self::Inventory(item) => world.lift_inventory(*item),
             Self::Tape { arm, cursor } => {
@@ -84,9 +84,9 @@ impl Input {
             Self::Hover(item) => world.set_hover(*item),
             Self::Palette(item) => world.palette_hover = *item,
             Self::Cap(item, n) => world.set_cap(*item, *n),
-            Self::Pin(item, at, button) => world.pin_at(*item, *at, *button),
-            Self::Card(id, at, button) => world.card_press(*id, *at, *button),
-            Self::MoveCard(at) => world.move_card(*at),
+            Self::Pin(item, at, button) => world.edit().pin_at(*item, *at, *button),
+            Self::Card(id, _, button) => world.edit().card_press(*id, *button),
+            Self::MoveCard(at) => world.edit().move_card(*at),
             Self::EndCard(panel) => {
                 if let Some(CardDrag::New { id, .. }) = world.card_drag.take()
                     && *panel

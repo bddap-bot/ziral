@@ -2,9 +2,7 @@
 
 use crate::card::{CARD_BORDER_PX, ItemTarget, Play, card_item, card_size, card_target};
 use crate::cue::{Action, ActionCue};
-use crate::geometry::{
-    ATOM_RADIUS, MICRO_SCALE, Viewport, facing, hex_at, px, spin_angle, sweep, zoomed,
-};
+use crate::geometry::{ATOM_RADIUS, MICRO_SCALE, Viewport, facing, hex_at, px, spin_angle, sweep};
 use crate::keys::instr_of;
 use crate::motion::{Frame, MOTION, TICK_MS, TURN_MOTION, TWIST, phase};
 use bevy_input::keyboard::KeyCode;
@@ -183,24 +181,10 @@ impl Focus {
 /// What the held button has started.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Press {
-    Atom {
-        screen: Vec2,
-        point: Vec2,
-        id: usize,
-    },
-    Cell {
-        screen: Vec2,
-        point: Vec2,
-        cell: Hex,
-        target: Id,
-    },
-    Ground {
-        screen: Vec2,
-        world: Vec2,
-    },
-    Marquee {
-        from: Vec2,
-    },
+    Atom { point: Vec2, id: usize },
+    Cell { point: Vec2, cell: Hex, target: Id },
+    Ground { world: Vec2 },
+    Marquee { from: Vec2 },
 }
 
 /// A placement the inventory could not pay for.
@@ -230,7 +214,6 @@ impl Pinned {
 pub enum CardDrag {
     Move {
         id: u64,
-        start: Vec2,
         moved: bool,
         button: MouseButton,
     },
@@ -751,7 +734,7 @@ impl<S: std::ops::DerefMut<Target = Sim>, V: std::ops::DerefMut<Target = Viewer>
         id
     }
 
-    pub fn pin_at(&mut self, item: Item, at: Vec2, button: MouseButton) {
+    pub(crate) fn pin_at(&mut self, item: Item, at: Vec2, button: MouseButton) {
         if self.holding() || self.down.is_some() {
             return;
         }
@@ -759,7 +742,7 @@ impl<S: std::ops::DerefMut<Target = Sim>, V: std::ops::DerefMut<Target = Viewer>
         self.card_drag = Some(CardDrag::New { id, button });
     }
 
-    pub fn card_press(&mut self, id: u64, pointer: Vec2, button: MouseButton) {
+    pub(crate) fn card_press(&mut self, id: u64, button: MouseButton) {
         if self.holding() || self.down.is_some() || self.card_drag.is_some() {
             return;
         }
@@ -769,20 +752,12 @@ impl<S: std::ops::DerefMut<Target = Sim>, V: std::ops::DerefMut<Target = Viewer>
         self.focus = Some(Focus::Card(id));
         self.card_drag = Some(CardDrag::Move {
             id,
-            start: pointer,
             moved: false,
             button,
         });
     }
 
-    pub fn card_drag(&mut self, pointer: Vec2, viewport: &Viewport) {
-        let moved = !matches!(self.card_drag, Some(CardDrag::Move { start, moved: false, .. }) if start == pointer);
-        if moved {
-            self.move_card(viewport.world(pointer));
-        }
-    }
-
-    pub fn move_card(&mut self, anchor: Vec2) {
+    pub(crate) fn move_card(&mut self, anchor: Vec2) {
         let Some(drag) = self.card_drag else { return };
         let id = match drag {
             CardDrag::Move { id, .. } | CardDrag::New { id, .. } => id,
@@ -795,26 +770,6 @@ impl<S: std::ops::DerefMut<Target = Sim>, V: std::ops::DerefMut<Target = Viewer>
         if let Some(CardDrag::Move { moved, .. }) = &mut self.card_drag {
             *moved = true;
         }
-    }
-
-    pub fn end_card_drag(
-        &mut self,
-        pointer: Option<Vec2>,
-        viewport: &Viewport,
-    ) -> Option<CardDrag> {
-        if let Some(pointer) = pointer {
-            self.card_drag(pointer, viewport);
-        }
-        self.card_drag.take()
-    }
-
-    pub fn resize_card(&mut self, pointer: Vec2, notches: f32, viewport: &Viewport) -> bool {
-        let Some(id) = self.card_at(pointer, viewport) else {
-            return false;
-        };
-        let card = self.pinned.iter_mut().find(|card| card.id == id).unwrap();
-        card.scale = zoomed(card.scale, notches).clamp(0.05, 8.0);
-        true
     }
 
     pub fn unpin(&mut self, id: u64) {
@@ -1129,12 +1084,7 @@ impl<S: std::ops::DerefMut<Target = Sim>, V: std::ops::DerefMut<Target = Viewer>
         self.down = None;
     }
 
-    pub fn press(&mut self, screen: Vec2, point: Vec2) {
-        let frame = Frame::between(&self.prev, self.shown(), self.phase());
-        self.press_target(screen, point, self.hit(point, &frame));
-    }
-
-    pub fn press_target(&mut self, screen: Vec2, point: Vec2, target: Option<Id>) {
+    pub(crate) fn press_target(&mut self, point: Vec2, target: Option<Id>) {
         self.refused = None;
         let cell = hex_at(point);
         if self.holding() {
@@ -1150,28 +1100,17 @@ impl<S: std::ops::DerefMut<Target = Sim>, V: std::ops::DerefMut<Target = Viewer>
             None => {}
         }
         self.down = Some(match target {
-            Some(Id::Atom(id)) => Press::Atom { screen, point, id },
+            Some(Id::Atom(id)) => Press::Atom { point, id },
             Some(target @ (Id::Portal(_) | Id::Arm(_) | Id::Glyph(_))) => Press::Cell {
-                screen,
                 point,
                 cell,
                 target,
             },
-            None => Press::Ground {
-                screen,
-                world: point,
-            },
+            None => Press::Ground { world: point },
         });
     }
 
-    pub fn drag(&mut self, screen: Vec2) {
-        if matches!(self.down, Some(Press::Atom { screen: start, .. } | Press::Cell { screen: start, .. } | Press::Ground { screen: start, .. }) if start.distance(screen) > DRAG_PX)
-        {
-            self.begin_drag();
-        }
-    }
-
-    pub fn begin_drag(&mut self) {
+    pub(crate) fn begin_drag(&mut self) {
         let grab = match self.down {
             Some(Press::Atom { id, point, .. }) => self
                 .shown()

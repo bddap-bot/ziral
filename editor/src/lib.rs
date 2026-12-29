@@ -9,6 +9,7 @@ pub mod cue;
 pub mod edit;
 pub mod game;
 pub mod geometry;
+pub mod gesture;
 pub mod keys;
 pub mod motion;
 pub mod record;

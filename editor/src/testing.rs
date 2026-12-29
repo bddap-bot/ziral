@@ -4,7 +4,6 @@ use crate::edit::{Back, DRAG_PX, Focus};
 use crate::game::{Game, World, WorldAccess};
 use crate::geometry::px;
 use crate::keys::KEYS;
-use crate::motion::Frame;
 use bevy_math::Vec2;
 use std::ops::Add;
 use ziral_sim::form::Fragment;
@@ -35,13 +34,12 @@ pub fn lone(glyphs: Vec<Glyph>, arms: Vec<Arm>) -> World {
 }
 
 pub fn hit(w: &World, point: Vec2) -> Option<Id> {
-    let frame = Frame::between(&w.prev, w.shown(), w.phase());
-    w.hit(point, &frame)
+    crate::gesture::target(w, point)
 }
 
 pub fn drag(w: &mut World, from: Hex, to: Hex) {
-    w.press(px(from), px(from));
-    w.drag(px(from) + Vec2::new(DRAG_PX * 2.0, 0.0));
+    let mut gesture = w.press(px(from), px(from));
+    w.drag(&mut gesture, px(from) + Vec2::new(DRAG_PX * 2.0, 0.0));
     w.pointer = Some(px(to));
     w.release(Some(to));
 }
@@ -101,8 +99,8 @@ pub fn pair(w: &mut World, at: Hex, kind: BondKind) -> [usize; 2] {
 }
 
 pub fn lift_at(w: &mut World, cell: Hex) {
-    w.press(px(cell), px(cell));
-    w.drag(px(cell) + Vec2::new(DRAG_PX * 2.0, 0.0));
+    let mut gesture = w.press(px(cell), px(cell));
+    w.drag(&mut gesture, px(cell) + Vec2::new(DRAG_PX * 2.0, 0.0));
 }
 
 pub fn held(w: &World) -> (Vec<Hex>, Vec<Bond>, Back) {
@@ -167,3 +165,25 @@ pub fn pasted(w: &mut World, text: &str, at: Hex) {
 pub fn short(item: Item, have: u32, need: u32) -> Short {
     Short { item, have, need }
 }
+
+/// Drive a single world without a recording session. Keep the returned
+/// recognizer for subsequent motion in the same gesture.
+pub trait TestPointer: WorldAccess {
+    fn press(&mut self, screen: Vec2, point: Vec2) -> crate::gesture::Gestures {
+        let mut gestures = crate::gesture::Gestures::default();
+        let crate::record::Input::Press { point, target } = gestures.press(self, screen, point)
+        else {
+            unreachable!()
+        };
+        self.edit().press_target(point, target);
+        gestures
+    }
+
+    fn drag(&mut self, gesture: &mut crate::gesture::Gestures, screen: Vec2) {
+        if gesture.drag(screen).is_some() {
+            self.edit().begin_drag();
+        }
+    }
+}
+
+impl<T: WorldAccess> TestPointer for T {}
