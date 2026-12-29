@@ -16,7 +16,7 @@ const PX_PER_HEX: f32 = 256.0;
 const LAYOUT_PX: u32 = 1024;
 const BEAM: f32 = 0.1;
 const ATTEMPTS: usize = 4;
-const BLEED: usize = 16;
+const BLEED: u8 = 16;
 const SPILL: f32 = 0.005;
 const MARGIN: f32 = 0.25;
 const WORKERS: usize = 4;
@@ -289,42 +289,50 @@ fn locate(hand: Vec2, frame: Frame, image: &RgbaImage) -> Result<f32, String> {
 // its neighbours' colour rather than whatever the generator left there.
 fn bleed(image: &mut RgbaImage) {
     let (w, h) = image.dimensions();
-    let mut known: Vec<bool> = image.pixels().map(|p| p[3] > 0).collect();
-    for _ in 0..BLEED {
-        let mut grown = Vec::new();
-        for y in 0..h {
-            for x in 0..w {
-                if known[(y * w + x) as usize] {
-                    continue;
-                }
-                let mut sum = [0u32; 3];
-                let mut n = 0;
-                for (nx, ny) in [(-1, 0), (1, 0), (0, -1), (0, 1)]
-                    .map(|(dx, dy)| (x as i64 + dx, y as i64 + dy))
-                {
-                    if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 {
-                        continue;
+    let neighbours = |x: u32, y: u32| {
+        [
+            (x.wrapping_sub(1), y),
+            (x + 1, y),
+            (x, y.wrapping_sub(1)),
+            (x, y + 1),
+        ]
+        .into_iter()
+        .filter(move |&(x, y)| x < w && y < h)
+    };
+    let mut distance: Vec<_> = image
+        .pixels()
+        .map(|p| if p[3] == 0 { u8::MAX } else { 0 })
+        .collect();
+    let index = |x, y| (y * w + x) as usize;
+    let mut edge = Vec::new();
+    for (x, y, pixel) in image.enumerate_pixels() {
+        if pixel[3] == 0 && neighbours(x, y).any(|(x, y)| distance[index(x, y)] == 0) {
+            distance[index(x, y)] = 1;
+            edge.push((x, y));
+        }
+    }
+    for layer in 1..=BLEED {
+        let mut next = Vec::new();
+        for (x, y) in edge {
+            let mut sum = [0u32; 3];
+            let mut n = 0;
+            for (nx, ny) in neighbours(x, y) {
+                let depth = &mut distance[index(nx, ny)];
+                if *depth < layer {
+                    let p = image.get_pixel(nx, ny);
+                    for c in 0..3 {
+                        sum[c] += u32::from(p[c]);
                     }
-                    if known[(ny as u32 * w + nx as u32) as usize] {
-                        let p = image.get_pixel(nx as u32, ny as u32);
-                        for c in 0..3 {
-                            sum[c] += u32::from(p[c]);
-                        }
-                        n += 1;
-                    }
-                }
-                if n > 0 {
-                    grown.push((x, y, sum.map(|s| (s / n) as u8)));
+                    n += 1;
+                } else if *depth == u8::MAX {
+                    *depth = layer + 1;
+                    next.push((nx, ny));
                 }
             }
-        }
-        if grown.is_empty() {
-            break;
-        }
-        for (x, y, [r, g, b]) in grown {
+            let [r, g, b] = sum.map(|s| (s / n) as u8);
             *image.get_pixel_mut(x, y) = image::Rgba([r, g, b, 0]);
-            known[(y * w + x) as usize] = true;
         }
+        edge = next;
     }
 }
 
@@ -684,6 +692,21 @@ fn main() {
 mod tests {
     use super::*;
     use ziral_sim::sim::GlyphKind;
+
+    #[test]
+    fn bleed_averages_only_the_previous_layer_and_preserves_alpha() {
+        let mut image = RgbaImage::new(u32::from(BLEED) + 6, 1);
+        image.put_pixel(0, 0, image::Rgba([200, 0, 0, 1]));
+        image.put_pixel(4, 0, image::Rgba([0, 80, 0, 255]));
+        bleed(&mut image);
+        let pixel = |x| image.get_pixel(x, 0).0;
+        assert_eq!(pixel(0), [200, 0, 0, 1]);
+        assert_eq!(pixel(1), [200, 0, 0, 0]);
+        assert_eq!(pixel(2), [100, 40, 0, 0]);
+        assert_eq!(pixel(3), [0, 80, 0, 0]);
+        assert_eq!(pixel(4 + u32::from(BLEED)), [0, 80, 0, 0]);
+        assert_eq!(pixel(5 + u32::from(BLEED)), [0; 4]);
+    }
 
     fn shipped(item: Machine) -> RgbaImage {
         image::load_from_memory(look::machine(item).skin.png)
